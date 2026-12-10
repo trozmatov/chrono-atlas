@@ -67,7 +67,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   compareMode: "none",
   diffPolitySlug: "timurid-empire",
   activeLayers: ["polities", "military", "trade"],
-  selectedPolitySlug: "timurid-empire",
+  selectedPolitySlug: null,
   camera: { lng: 62.5, lat: 38.5, zoom: 3.3 },
   pinNoteMode: false,
   pendingNoteCoords: null,

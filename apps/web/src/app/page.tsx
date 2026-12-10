@@ -70,7 +70,7 @@ export default function ChronoAtlasApp() {
   const [swipePercent, setSwipePercent] = useState(50);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
-  const [layersDockOpen, setLayersDockOpen] = useState(true);
+  const [layersDockOpen, setLayersDockOpen] = useState(false);
 
   // Restore saved theme & auth token on mount
   useEffect(() => {
@@ -177,23 +177,16 @@ export default function ChronoAtlasApp() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
-      {/* Top Research Command Bar */}
-      <header className="h-14 shrink-0 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between gap-4 z-30 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-blue-600/15 border border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400">
-            <Compass className="w-5 h-5" />
+      {/* Compact 48px Top Research Command Bar */}
+      <header className="h-12 shrink-0 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-3 flex items-center justify-between gap-2 z-30 shadow-sm">
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="w-7 h-7 rounded-lg bg-blue-600/15 border border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400">
+            <Compass className="w-4 h-4" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-sm tracking-tight">{t(lang, "appTitle")}</span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-semibold">
-                {user.role.toUpperCase()}
-              </span>
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 hidden xl:block">
-              {user.full_name} • {user.institution || user.email}
-            </div>
-          </div>
+          <span className="font-bold text-sm tracking-tight">{t(lang, "appTitle")}</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-semibold hidden md:inline">
+            {user.role.toUpperCase()}
+          </span>
         </div>
 
         {/* Center Mode Switchers: 2D/3D Globe + Comparison Suite */}
@@ -332,12 +325,16 @@ export default function ChronoAtlasApp() {
         </div>
       </header>
 
-      {/* Main Workspace Stage */}
-      <div className="flex-1 flex min-h-0 relative">
-        {/* Floating Analytical Layers & Border Semantics Legend */}
-        <div className="absolute bottom-4 left-4 z-20 flex flex-col gap-2">
+      {/* 100% Full-Bleed Map Workspace Stage */}
+      <div className="flex-1 relative min-h-0 overflow-hidden">
+        {/* Top-Left Floating Analytical Layers Button & Popover (starts collapsed) */}
+        <div
+          className={`absolute left-3 z-20 flex flex-col gap-2 ${
+            compareMode === "none" ? "top-3" : "top-20"
+          }`}
+        >
           {pinNoteMode && (
-            <div className="px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold shadow-lg">
+            <div className="px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-bold shadow-lg">
               📍 {t(lang, "pinNoteActive")}
             </div>
           )}
@@ -369,11 +366,15 @@ export default function ChronoAtlasApp() {
             </div>
           )}
 
-          <div className="bg-white/95 dark:bg-slate-950/90 backdrop-blur-md border border-slate-300 dark:border-slate-800 rounded-xl shadow-xl w-60 overflow-hidden transition-colors">
+          <div
+            className={`bg-white/92 dark:bg-slate-950/90 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden transition-all ${
+              layersDockOpen ? "w-56" : "w-auto"
+            }`}
+          >
             <button
               type="button"
               onClick={() => setLayersDockOpen((o) => !o)}
-              className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 border-b border-slate-200 dark:border-slate-800/80"
+              className="w-full flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-200"
             >
               <span className="flex items-center gap-2">
                 <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
@@ -383,7 +384,7 @@ export default function ChronoAtlasApp() {
             </button>
 
             {layersDockOpen && (
-              <div className="p-3 space-y-3 text-xs">
+              <div className="p-3 pt-2 border-t border-slate-200 dark:border-slate-800/80 space-y-3 text-xs">
                 <div className="space-y-1.5">
                   {layerItems.map((item) => {
                     const checked = activeLayers.includes(item.id);
@@ -541,21 +542,22 @@ export default function ChronoAtlasApp() {
               camera={camera}
               onCameraMove={setCamera}
               onSelectPolity={setSelectedPolitySlug}
+              onEmptyClick={() => setSelectedPolitySlug(null)}
               onMapCoordinateClick={handleCoordinateClick}
               badgeText={compareMode === "diff" ? "SPATIAL DIFF (A → B)" : undefined}
             />
           )}
         </div>
 
-        {/* Right Polity, Dynasty & Diff Inspector Drawer */}
+        {/* Floating Right-Side Pop-up Inspector Card (opens on polity click or Diff mode) */}
         <InspectorDrawer
           politiesMeta={bundle?.polities_meta || []}
           diffResult={diffResult}
         />
-      </div>
 
-      {/* Bottom 60 FPS GPU JDN Timeline Scrubber */}
-      <TimelineScrubber />
+        {/* Centered Floating Glass Timeline Pill */}
+        <TimelineScrubber />
+      </div>
 
       {/* Researcher Workspace & Export Modal */}
       <WorkspaceModal

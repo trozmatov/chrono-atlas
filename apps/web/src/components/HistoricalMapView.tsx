@@ -50,6 +50,7 @@ interface HistoricalMapViewProps {
   camera: CameraState;
   onCameraMove?: (cam: CameraState) => void;
   onSelectPolity?: (slug: string) => void;
+  onEmptyClick?: () => void;
   onMapCoordinateClick?: (coords: { lng: number; lat: number }) => boolean;
   badgeText?: string;
 }
@@ -102,6 +103,7 @@ export function HistoricalMapView({
   camera,
   onCameraMove,
   onSelectPolity,
+  onEmptyClick,
   onMapCoordinateClick,
   badgeText,
 }: HistoricalMapViewProps) {
@@ -144,6 +146,8 @@ export function HistoricalMapView({
   coordClickRef.current = onMapCoordinateClick;
   const selectPolityRef = useRef(onSelectPolity);
   selectPolityRef.current = onSelectPolity;
+  const emptyClickRef = useRef(onEmptyClick);
+  emptyClickRef.current = onEmptyClick;
   const cameraMoveRef = useRef(onCameraMove);
   cameraMoveRef.current = onCameraMove;
 
@@ -577,6 +581,8 @@ export function HistoricalMapView({
       if (features.length > 0 && selectPolityRef.current) {
         const slug = features[0].properties?.polity_slug;
         if (slug) selectPolityRef.current(String(slug));
+      } else if (emptyClickRef.current) {
+        emptyClickRef.current();
       }
     });
 
@@ -828,18 +834,18 @@ export function HistoricalMapView({
   return (
     <div className="relative w-full h-full select-none">
       <div ref={containerRef} className="w-full h-full" />
-      <div className="absolute top-3 left-3 z-10 pointer-events-none flex items-center gap-2">
-        <div className="px-3 py-1.5 rounded-lg bg-white/90 dark:bg-slate-950/85 backdrop-blur border border-slate-300 dark:border-slate-700/80 shadow-lg transition-colors">
-          {badgeText && (
+      {badgeText && (
+        <div className="absolute top-3 left-3 z-10 pointer-events-none flex items-center gap-2">
+          <div className="px-3 py-1.5 rounded-lg bg-white/90 dark:bg-slate-950/85 backdrop-blur border border-slate-300 dark:border-slate-700/80 shadow-lg transition-colors">
             <span className="text-[10px] uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold block">
               {badgeText}
             </span>
-          )}
-          <span className="text-sm font-bold text-slate-900 dark:text-white">
-            {formatJdnLabel(jdn, lang, datePrecision)}
-          </span>
+            <span className="text-sm font-bold text-slate-900 dark:text-white">
+              {formatJdnLabel(jdn, lang, datePrecision)}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

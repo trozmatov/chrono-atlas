@@ -10,6 +10,7 @@ import {
   Shield,
   Swords,
   Users,
+  X,
 } from "lucide-react";
 import { apiFetch, type PolityMeta } from "@/lib/api";
 import { formatJdnLabel } from "@/lib/jdn";
@@ -136,6 +137,7 @@ export function InspectorDrawer({ politiesMeta, diffResult }: InspectorDrawerPro
     selectedPolitySlug,
     setSelectedPolitySlug,
     setDiffPolitySlug,
+    setCompareMode,
     setPrimaryJdn,
   } = useAtlasStore();
 
@@ -230,8 +232,51 @@ export function InspectorDrawer({ politiesMeta, diffResult }: InspectorDrawerPro
     }, 1500);
   };
 
+  const isOpen = Boolean(selectedPolitySlug) || compareMode === "diff";
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedPolitySlug(null);
+        if (compareMode === "diff") setCompareMode("none");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, compareMode, setSelectedPolitySlug, setCompareMode]);
+
+  if (!isOpen) return null;
+
+  const handleClose = () => {
+    setSelectedPolitySlug(null);
+    if (compareMode === "diff") setCompareMode("none");
+  };
+
   return (
-    <aside className="w-96 shrink-0 bg-white/95 dark:bg-slate-900/95 border-l border-slate-200 dark:border-slate-800 flex flex-col overflow-y-auto transition-colors">
+    <aside className="absolute top-3 right-3 bottom-3 w-[370px] max-w-[calc(100vw-1.5rem)] z-30 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700/80 shadow-2xl flex flex-col overflow-hidden transition-all">
+      {/* Floating Pop-up Close Bar */}
+      <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-200/90 dark:border-slate-800 shrink-0 bg-slate-50/80 dark:bg-slate-950/60">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 truncate">
+          {details
+            ? lang === "uz"
+              ? details.polity.name_uz
+              : details.polity.name_en
+            : compareMode === "diff"
+            ? t(lang, "diffPanelTitle")
+            : t(lang, "appTitle")}
+        </span>
+        <button
+          type="button"
+          onClick={handleClose}
+          title="Close (Esc)"
+          className="p-1 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/80 dark:hover:bg-slate-800 transition"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto flex flex-col">
       {/* Spatial Diff Block when in Diff Mode */}
       {compareMode === "diff" && (
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 space-y-3">
@@ -686,6 +731,7 @@ export function InspectorDrawer({ politiesMeta, diffResult }: InspectorDrawerPro
           </div>
         </div>
       )}
+      </div>
     </aside>
   );
 }

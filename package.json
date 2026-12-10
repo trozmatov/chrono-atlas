@@ -1,0 +1,16 @@
+{
+  "name": "chronoatlas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Closed historical research & analytical atlas platform (3000 BCE – Present)",
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace=apps/web",
+    "build:web": "npm run build --workspace=apps/web",
+    "lint:web": "npm run lint --workspace=apps/web",
+    "dev:api": "cd apps/api && ./.venv/bin/uvicorn app.main:app --reload --port 8010",
+    "etl:seed": "cd packages/etl && ../../apps/api/.venv/bin/python build_seed_dataset.py"
+  }
+}

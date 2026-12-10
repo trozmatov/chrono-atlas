@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UserCreateRequest(BaseModel):
+    email: str
+    full_name: str
+    institution: str = ""
+    password: str = Field(min_length=8)
+    role: Literal["researcher", "curator", "admin"] = "researcher"
+    preferred_lang: Literal["uz", "en"] = "uz"
+
+
+class BookmarkCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    primary_jdn: int
+    compare_jdn: Optional[int] = None
+    compare_mode: Literal["none", "split", "swipe", "diff"] = "none"
+    active_layers: List[str] = Field(default_factory=lambda: ["polities"])
+    camera_state: Dict[str, Any]
+
+
+class NoteCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    body: str = Field(min_length=1)
+    target_jdn: int
+    lng: float
+    lat: float
+    polity_slug: Optional[str] = None
+
+
+class FeedbackCreateRequest(BaseModel):
+    target_jdn: int
+    polity_slug: Optional[str] = None
+    lng: Optional[float] = None
+    lat: Optional[float] = None
+    issue_description: str = Field(min_length=5)
+    suggested_citation: str = ""
+
+
+class FeedbackStatusUpdate(BaseModel):
+    status: Literal["open", "reviewed", "applied", "rejected"]
+
+
+class TerritoryUpsertRequest(BaseModel):
+    territory_id: Optional[str] = None
+    polity_slug: str
+    name_uz: Optional[str] = None
+    name_en: Optional[str] = None
+    entity_type: Literal[
+        "empire", "kingdom", "khanate", "confederation", "republic", "sultanate", "principality"
+    ] = "empire"
+    color_hex: str = "#2563eb"
+    sovereign_slug: Optional[str] = None
+    start_jdn: int
+    end_jdn: int
+    date_precision: Literal["year", "month", "day", "circa"] = "year"
+    border_type: Literal["fixed", "frontier_gradient", "nomadic_sphere", "disputed"] = "fixed"
+    confidence: Literal["high", "medium", "speculative"] = "high"
+    citation_short_code: str = "Admin GIS Override"
+    citation_title: str = "Curated Historical Atlas Override"
+    geometry: Dict[str, Any]

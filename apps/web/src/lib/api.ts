@@ -1,0 +1,82 @@
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8010/api";
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  full_name: string;
+  institution: string;
+  role: "researcher" | "curator" | "admin";
+  preferred_lang: "uz" | "en";
+}
+
+export interface PolityMeta {
+  slug: string;
+  name_uz: string;
+  name_en: string;
+  entity_type: string;
+  founded_jdn: number;
+  dissolved_jdn: number;
+  color_hex: string;
+  capital_uz: string;
+  capital_en: string;
+  wikidata_qid: string;
+  summary_uz: string;
+  summary_en: string;
+}
+
+export interface EpochIndexEntry {
+  chunk_id: string;
+  start_year: number;
+  end_year: number;
+  min_jdn: number;
+  max_jdn: number;
+  feature_count: number;
+}
+
+export interface EpochChunkPayload {
+  chunk_id: string;
+  territories: GeoJSON.FeatureCollection;
+  territory_labels: GeoJSON.FeatureCollection;
+}
+
+export interface AtlasBundle {
+  epochs_index?: EpochIndexEntry[];
+  initial_chunk_id?: string;
+  polities_meta: PolityMeta[];
+  territories: GeoJSON.FeatureCollection;
+  territory_labels: GeoJSON.FeatureCollection;
+  military_events: GeoJSON.FeatureCollection;
+  trade_routes: GeoJSON.FeatureCollection;
+  cultural_layers: GeoJSON.FeatureCollection;
+  demographics_points: GeoJSON.FeatureCollection;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  token: string | null,
+  options: RequestInit = {}
+): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...((options.headers as Record<string, string>) || {}),
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+  if (!res.ok) {
+    let msg = `API Error (${res.status})`;
+    try {
+      const errBody = await res.json();
+      if (errBody.detail) msg = errBody.detail;
+    } catch {
+      // ignore parse error
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}

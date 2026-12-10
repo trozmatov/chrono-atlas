@@ -1,0 +1,15 @@
+.git
+.gitignore
+node_modules
+apps/web/.next
+apps/web/node_modules
+apps/api/.venv
+apps/api/__pycache__
+apps/api/data
+packages/etl/raw
+packages/etl/output
+**/__pycache__
+**/*.pyc
+.env
+.env.local
+.DS_Store

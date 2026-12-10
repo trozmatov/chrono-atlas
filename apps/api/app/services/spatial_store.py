@@ -1,0 +1,921 @@
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from pyproj import Transformer
+from shapely.geometry import GeometryCollection, MultiPolygon, Polygon, mapping, shape
+from shapely.ops import transform, unary_union
+
+from app.core.security import hash_password, verify_password
+from app.services.rulers_catalog import CURATED_RULERS, fetch_wikidata_rulers
+from app.services.wikipedia_rulers import fetch_wikipedia_rulers
+
+ROOT_DIR = Path(__file__).resolve().parents[4]
+ETL_OUTPUT_DIR = ROOT_DIR / "packages" / "etl" / "output"
+ETL_DATASET_PATH = ETL_OUTPUT_DIR / "historical_atlas_db.json"
+ETL_TERR_BY_SLUG_PATH = ETL_OUTPUT_DIR / "territories_by_slug.json"
+ETL_EPOCHS_DIR = ETL_OUTPUT_DIR / "epochs"
+
+STATE_DIR = Path(os.getenv("CHRONOATLAS_DATA_DIR", str(ROOT_DIR / "apps" / "api" / "data")))
+SQLITE_PATH = STATE_DIR / "platform_state.sqlite3"
+OVERRIDES_PATH = STATE_DIR / "admin_overrides.json"
+
+# EPSG:6933 is World Cylindrical Equal-Area (eliminates Mercator area distortion globally)
+_TO_EQUAL_AREA = Transformer.from_crs("EPSG:4326", "EPSG:6933", always_xy=True).transform
+
+
+def compute_equal_area_sq_km(geom_dict: dict[str, Any]) -> float:
+    """Compute true Earth surface area in km² without Mercator distortion."""
+    geom = shape(geom_dict)
+    if geom.is_empty:
+        return 0.0
+    projected = transform(_TO_EQUAL_AREA, geom)
+    return round(abs(projected.area) / 1_000_000.0, 1)
+
+
+def ensure_multipolygon_geojson(geom_obj: Any) -> dict[str, Any] | None:
+    """Extract clean Polygon/MultiPolygon GeoJSON from any Shapely boolean output."""
+    if geom_obj.is_empty:
+        return None
+    if isinstance(geom_obj, Polygon):
+        return mapping(MultiPolygon([geom_obj]))
+    if isinstance(geom_obj, MultiPolygon):
+        return mapping(geom_obj)
+    if isinstance(geom_obj, GeometryCollection):
+        polys = [
+            g for g in geom_obj.geoms if isinstance(g, (Polygon, MultiPolygon)) and not g.is_empty
+        ]
+        if not polys:
+            return None
+        merged = unary_union(polys)
+        if isinstance(merged, Polygon):
+            return mapping(MultiPolygon([merged]))
+        if isinstance(merged, MultiPolygon):
+            return mapping(merged)
+    return None
+
+
+class PlatformStore:
+    """Unified Cliopatria spatial & closed researcher state engine."""
+
+    def __init__(self) -> None:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        self._init_sqlite()
+        self._atlas_cache: dict[str, Any] | None = None
+        self._terr_by_slug_cache: dict[str, list[dict[str, Any]]] | None = None
+        self._epoch_raw_cache: dict[str, dict[str, Any]] = {}
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(SQLITE_PATH))
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_sqlite(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY,
+                    email TEXT UNIQUE NOT NULL,
+                    full_name TEXT NOT NULL,
+                    institution TEXT NOT NULL DEFAULT '',
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'researcher',
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    preferred_lang TEXT NOT NULL DEFAULT 'uz',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS bookmarks (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    primary_jdn INTEGER NOT NULL,
+                    compare_jdn INTEGER,
+                    compare_mode TEXT NOT NULL DEFAULT 'none',
+                    active_layers_json TEXT NOT NULL,
+                    camera_state_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS research_notes (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    target_jdn INTEGER NOT NULL,
+                    lng REAL NOT NULL,
+                    lat REAL NOT NULL,
+                    polity_slug TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS rulers_cache (
+                    polity_slug TEXT PRIMARY KEY,
+                    source TEXT NOT NULL,
+                    rulers_json TEXT NOT NULL,
+                    fetched_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS feedback_tickets (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    user_email TEXT NOT NULL,
+                    target_jdn INTEGER NOT NULL,
+                    polity_slug TEXT,
+                    lng REAL,
+                    lat REAL,
+                    issue_description TEXT NOT NULL,
+                    suggested_citation TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+            if row["cnt"] == 0:
+                now = datetime.now(timezone.utc).isoformat()
+                admin_email = os.getenv("CHRONOATLAS_ADMIN_EMAIL", "admin@chronoatlas.org").strip()
+                admin_password = os.getenv("CHRONOATLAS_ADMIN_PASSWORD", "ChronoAdmin2026!")
+                researcher_password = os.getenv("CHRONOATLAS_RESEARCHER_PASSWORD", "Research2026!")
+                conn.executemany(
+                    """
+                    INSERT INTO users (id, email, full_name, institution, password_hash, role, is_active, preferred_lang, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    [
+                        (
+                            str(uuid.uuid4()),
+                            admin_email,
+                            "Bosh Kurator (Admin)",
+                            "ChronoAtlas Historical GIS Lab",
+                            hash_password(admin_password),
+                            "admin",
+                            "uz",
+                            now,
+                        ),
+                        (
+                            str(uuid.uuid4()),
+                            "researcher@chronoatlas.org",
+                            "Dr. Alisher Navro'zov",
+                            "Tarix Instituti / Historical Research Fellow",
+                            hash_password(researcher_password),
+                            "researcher",
+                            "uz",
+                            now,
+                        ),
+                    ],
+                )
+                conn.commit()
+
+    # ---------------- Auth & User Management ----------------
+
+    def authenticate_user(self, email: str, password: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE LOWER(email) = LOWER(?) AND is_active = 1",
+                (email.strip(),),
+            ).fetchone()
+            if not row or not verify_password(password, row["password_hash"]):
+                return None
+            return {
+                "id": row["id"],
+                "email": row["email"],
+                "full_name": row["full_name"],
+                "institution": row["institution"],
+                "role": row["role"],
+                "preferred_lang": row["preferred_lang"],
+            }
+
+    def list_users(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, email, full_name, institution, role, is_active, preferred_lang, created_at FROM users ORDER BY created_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_user(
+        self,
+        email: str,
+        full_name: str,
+        institution: str,
+        password: str,
+        role: str,
+        preferred_lang: str,
+    ) -> dict[str, Any]:
+        user_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (id, email, full_name, institution, password_hash, role, is_active, preferred_lang, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (
+                    user_id,
+                    email.strip().lower(),
+                    full_name.strip(),
+                    institution.strip(),
+                    hash_password(password),
+                    role,
+                    preferred_lang,
+                    now,
+                ),
+            )
+            conn.commit()
+        return {
+            "id": user_id,
+            "email": email.strip().lower(),
+            "full_name": full_name.strip(),
+            "institution": institution.strip(),
+            "role": role,
+            "preferred_lang": preferred_lang,
+            "created_at": now,
+        }
+
+    # ---------------- Atlas Dataset, Epoch Chunks & Overrides ----------------
+
+    def _load_overrides(self) -> dict[str, Any]:
+        if OVERRIDES_PATH.exists():
+            return json.loads(OVERRIDES_PATH.read_text(encoding="utf-8"))
+        return {"polities": [], "territories": [], "citations": []}
+
+    def get_atlas_data(self) -> dict[str, Any]:
+        if self._atlas_cache is not None:
+            return self._atlas_cache
+
+        if ETL_DATASET_PATH.exists():
+            base_data = json.loads(ETL_DATASET_PATH.read_text(encoding="utf-8"))
+        else:
+            base_data = {
+                "epochs_index": [],
+                "polities": [],
+                "dynasties": [],
+                "rulers": [],
+                "military_events": [],
+                "trade_routes": [],
+                "demographics": [],
+                "cultural_layers": [],
+                "citations": [],
+            }
+
+        overrides = self._load_overrides()
+        if overrides.get("polities"):
+            polities_by_slug = {p["slug"]: p for p in base_data["polities"]}
+            for op in overrides["polities"]:
+                polities_by_slug[op["slug"]] = op
+            base_data["polities"] = sorted(
+                polities_by_slug.values(), key=lambda x: x["name_en"]
+            )
+
+        if overrides.get("citations"):
+            cit_by_code = {c["short_code"]: c for c in base_data["citations"]}
+            for oc in overrides["citations"]:
+                cit_by_code[oc["short_code"]] = oc
+            base_data["citations"] = list(cit_by_code.values())
+
+        self._atlas_cache = base_data
+        return base_data
+
+    def get_territories_by_slug(self) -> dict[str, list[dict[str, Any]]]:
+        if self._terr_by_slug_cache is None:
+            if ETL_TERR_BY_SLUG_PATH.exists():
+                self._terr_by_slug_cache = json.loads(
+                    ETL_TERR_BY_SLUG_PATH.read_text(encoding="utf-8")
+                )
+            else:
+                self._terr_by_slug_cache = {}
+        result = dict(self._terr_by_slug_cache)
+        overrides = self._load_overrides()
+        for ot in overrides.get("territories", []):
+            slug = ot["polity_slug"]
+            existing = [x for x in result.get(slug, []) if x["id"] != ot["id"]]
+            result[slug] = existing + [ot]
+        return result
+
+    def get_epoch_chunk(self, chunk_id: str) -> dict[str, Any]:
+        """Return crisp Cliopatria territories & labels for a chronological epoch chunk."""
+        safe_id = Path(chunk_id).name
+        if safe_id not in self._epoch_raw_cache:
+            chunk_file = ETL_EPOCHS_DIR / f"{safe_id}.json"
+            if not chunk_file.exists():
+                raise FileNotFoundError(f"Epoch chunk '{safe_id}' not found.")
+            self._epoch_raw_cache[safe_id] = json.loads(chunk_file.read_text(encoding="utf-8"))
+
+        chunk = self._epoch_raw_cache[safe_id]
+        overrides = self._load_overrides()
+        ovr_territories = overrides.get("territories", [])
+        if not ovr_territories:
+            return chunk
+
+        data = self.get_atlas_data()
+        polity_map = {p["slug"]: p for p in data["polities"]}
+        extra_terr = []
+        extra_lbl = []
+        for t in ovr_territories:
+            if t["end_jdn"] < chunk["min_jdn"] or t["start_jdn"] > chunk["max_jdn"]:
+                continue
+            pol = polity_map.get(t["polity_slug"], {})
+            sov = polity_map.get(t.get("sovereign_slug") or "", {})
+            props = {
+                "territory_id": t["id"],
+                "polity_slug": t["polity_slug"],
+                "name_uz": pol.get("name_uz", t["polity_slug"]),
+                "name_en": pol.get("name_en", t["polity_slug"]),
+                "entity_type": pol.get("entity_type", "empire"),
+                "color_hex": pol.get("color_hex", "#3b82f6"),
+                "sovereign_slug": t.get("sovereign_slug") or "",
+                "sovereign_color": sov.get("color_hex", ""),
+                "start_jdn": t["start_jdn"],
+                "end_jdn": t["end_jdn"],
+                "border_type": t.get("border_type", "fixed"),
+                "area_sq_km": t.get("area_sq_km", 0),
+                "confidence": t.get("confidence", "high"),
+            }
+            extra_terr.append(
+                {
+                    "type": "Feature",
+                    "id": t["id"],
+                    "properties": props,
+                    "geometry": t["geometry"],
+                }
+            )
+            extra_lbl.append(
+                {
+                    "type": "Feature",
+                    "properties": props,
+                    "geometry": {"type": "Point", "coordinates": t["label_point"]},
+                }
+            )
+
+        if not extra_terr:
+            return chunk
+
+        return {
+            **chunk,
+            "territories": {
+                "type": "FeatureCollection",
+                "features": chunk["territories"]["features"] + extra_terr,
+            },
+            "territory_labels": {
+                "type": "FeatureCollection",
+                "features": chunk["territory_labels"]["features"] + extra_lbl,
+            },
+        }
+
+    def get_geojson_bundle(self, initial_chunk: str = "epoch_6") -> dict[str, Any]:
+        """Return metadata, thematic layers, epochs index, and initial epoch territories."""
+        data = self.get_atlas_data()
+        polity_map = {p["slug"]: p for p in data["polities"]}
+
+        try:
+            init_epoch = self.get_epoch_chunk(initial_chunk)
+            territories_fc = init_epoch["territories"]
+            labels_fc = init_epoch["territory_labels"]
+        except FileNotFoundError:
+            territories_fc = {"type": "FeatureCollection", "features": []}
+            labels_fc = {"type": "FeatureCollection", "features": []}
+
+        military_features = [
+            {
+                "type": "Feature",
+                "id": m["id"],
+                "properties": {
+                    "id": m["id"],
+                    "name_uz": m["name_uz"],
+                    "name_en": m["name_en"],
+                    "event_type": m["event_type"],
+                    "start_jdn": m["start_jdn"],
+                    "end_jdn": m["end_jdn"],
+                    "belligerents": json.dumps(m.get("belligerents", [])),
+                    "outcome_uz": m.get("outcome_uz", ""),
+                    "outcome_en": m.get("outcome_en", ""),
+                    "citation_code": m.get("citation_code", ""),
+                },
+                "geometry": m["geometry"],
+            }
+            for m in data["military_events"]
+        ]
+
+        trade_features = [
+            {
+                "type": "Feature",
+                "id": r["id"],
+                "properties": {
+                    "id": r["id"],
+                    "name_uz": r["name_uz"],
+                    "name_en": r["name_en"],
+                    "route_type": r["route_type"],
+                    "start_jdn": r["active_start_jdn"],
+                    "end_jdn": r["active_end_jdn"],
+                    "commodities_uz": ", ".join(r.get("commodities_uz", [])),
+                    "commodities_en": ", ".join(r.get("commodities_en", [])),
+                },
+                "geometry": r["geometry"],
+            }
+            for r in data["trade_routes"]
+        ]
+
+        cultural_features = [
+            {
+                "type": "Feature",
+                "id": c["id"],
+                "properties": {
+                    "id": c["id"],
+                    "category": c["category"],
+                    "name_uz": c["name_uz"],
+                    "name_en": c["name_en"],
+                    "color_hex": c["color_hex"],
+                    "start_jdn": c["start_jdn"],
+                    "end_jdn": c["end_jdn"],
+                    "dominance_level": c.get("dominance_level", "majority"),
+                },
+                "geometry": c["geometry"],
+            }
+            for c in data["cultural_layers"]
+        ]
+
+        demographic_features = []
+        for d in data["demographics"]:
+            polity = polity_map.get(d["polity_slug"], {})
+            if d.get("center"):
+                demographic_features.append(
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "polity_slug": d["polity_slug"],
+                            "name_uz": polity.get("name_uz", d["polity_slug"]),
+                            "name_en": polity.get("name_en", d["polity_slug"]),
+                            "start_jdn": d["start_jdn"],
+                            "end_jdn": d["end_jdn"],
+                            "population_est": d["population_est"],
+                            "gdp_millions": d.get("gdp_millions", 0),
+                            "urbanization_rate": d.get("urbanization_rate", 0),
+                        },
+                        "geometry": {"type": "Point", "coordinates": d["center"]},
+                    }
+                )
+
+        return {
+            "epochs_index": data.get("epochs_index", []),
+            "initial_chunk_id": initial_chunk,
+            "polities_meta": data["polities"],
+            "territories": territories_fc,
+            "territory_labels": labels_fc,
+            "military_events": {"type": "FeatureCollection", "features": military_features},
+            "trade_routes": {"type": "FeatureCollection", "features": trade_features},
+            "cultural_layers": {"type": "FeatureCollection", "features": cultural_features},
+            "demographics_points": {"type": "FeatureCollection", "features": demographic_features},
+        }
+
+    def get_polity_inspector(self, slug: str, jdn: int) -> dict[str, Any] | None:
+        data = self.get_atlas_data()
+        polity = next((p for p in data["polities"] if p["slug"] == slug), None)
+        if not polity:
+            return None
+
+        by_slug = self.get_territories_by_slug()
+        territories = sorted(by_slug.get(slug, []), key=lambda x: x["start_jdn"])
+        active_territory = next(
+            (t for t in territories if t["start_jdn"] <= jdn <= t["end_jdn"]),
+            territories[0] if territories else None,
+        )
+
+        dynasties = [d for d in data["dynasties"] if d["polity_slug"] == slug]
+        rulers = CURATED_RULERS.get(slug) or [r for r in data["rulers"] if r["polity_slug"] == slug]
+        active_ruler = next(
+            (r for r in rulers if r["reign_start_jdn"] <= jdn <= r["reign_end_jdn"]),
+            None,
+        )
+        active_dynasty = next(
+            (d for d in dynasties if d["start_jdn"] <= jdn <= d["end_jdn"]),
+            None,
+        )
+
+        demographics = sorted(
+            [d for d in data["demographics"] if d["polity_slug"] == slug],
+            key=lambda x: x["snapshot_jdn"],
+        )
+        active_demo = next(
+            (d for d in demographics if d["start_jdn"] <= jdn <= d["end_jdn"]),
+            demographics[-1] if demographics else None,
+        )
+
+        vassals = []
+        if slug == "timurid-empire" and "shirvan" in by_slug:
+            for st in by_slug["shirvan"]:
+                if st.get("sovereign_slug") == slug and st["start_jdn"] <= jdn <= st["end_jdn"]:
+                    vp = next((p for p in data["polities"] if p["slug"] == "shirvan"), None)
+                    if vp:
+                        vassals.append({"slug": vp["slug"], "name_uz": vp["name_uz"], "name_en": vp["name_en"]})
+
+        sovereign_info = None
+        if active_territory and active_territory.get("sovereign_slug"):
+            sp = next(
+                (p for p in data["polities"] if p["slug"] == active_territory["sovereign_slug"]),
+                None,
+            )
+            if sp:
+                sovereign_info = {"slug": sp["slug"], "name_uz": sp["name_uz"], "name_en": sp["name_en"]}
+
+        related_events = [
+            m for m in data["military_events"] if slug in m.get("polity_slugs", [])
+        ]
+
+        citations_map = {c["short_code"]: c for c in data["citations"]}
+        citation_codes = set(polity.get("citation_codes", ["CLIOPATRIA-2024"]))
+        if active_territory and active_territory.get("citation_code"):
+            citation_codes.add(active_territory["citation_code"])
+        citations = [citations_map[code] for code in citation_codes if code in citations_map]
+
+        area_series = [
+            {
+                "start_jdn": t["start_jdn"],
+                "end_jdn": t["end_jdn"],
+                "area_sq_km": t["area_sq_km"],
+            }
+            for t in territories[:12]
+        ]
+
+        return {
+            "polity": polity,
+            "active_territory": (
+                {
+                    "id": active_territory["id"],
+                    "border_type": active_territory["border_type"],
+                    "area_sq_km": active_territory["area_sq_km"],
+                    "confidence": active_territory["confidence"],
+                    "date_precision": active_territory.get("date_precision", "year"),
+                    "start_jdn": active_territory["start_jdn"],
+                    "end_jdn": active_territory["end_jdn"],
+                }
+                if active_territory
+                else None
+            ),
+            "sovereign": sovereign_info,
+            "vassals": vassals,
+            "active_dynasty": active_dynasty,
+            "active_ruler": active_ruler,
+            "dynasties": dynasties,
+            "rulers": sorted(rulers, key=lambda r: r["reign_start_jdn"]),
+            "active_demographics": active_demo,
+            "demographics_series": demographics,
+            "area_series": area_series,
+            "related_military_events": sorted(related_events, key=lambda e: e["start_jdn"]),
+            "citations": citations,
+        }
+
+    def get_polity_rulers(self, slug: str) -> dict[str, Any]:
+        """Chronological rulers: Curated catalog -> SQLite cache -> Wikidata SPARQL -> Wikipedia API."""
+        if slug in CURATED_RULERS:
+            return {"source": "curated", "rulers": CURATED_RULERS[slug]}
+
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT source, rulers_json FROM rulers_cache WHERE polity_slug = ? AND source != 'none'",
+                (slug,),
+            ).fetchone()
+            if row:
+                return {"source": row["source"], "rulers": json.loads(row["rulers_json"])}
+
+        data = self.get_atlas_data()
+        polity = next((p for p in data["polities"] if p["slug"] == slug), None)
+        if not polity:
+            return {"source": "none", "rulers": []}
+
+        from_y = int(polity.get("from_year", -3000))
+        to_y = int(polity.get("to_year", 2026))
+
+        wd_rulers = fetch_wikidata_rulers(
+            polity.get("wikidata_qid", ""),
+            slug,
+            from_y,
+            to_y,
+        )
+        source = "wikidata"
+        rulers = wd_rulers
+
+        if len(rulers) < 2:
+            wiki_title = polity.get("wikipedia") or polity.get("name_en", "")
+            wiki_rulers = fetch_wikipedia_rulers(wiki_title, slug, from_y, to_y)
+            if len(wiki_rulers) > len(rulers):
+                rulers = wiki_rulers
+                source = "wikipedia"
+
+        if rulers:
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO rulers_cache (polity_slug, source, rulers_json, fetched_at) VALUES (?, ?, ?, ?)",
+                    (
+                        slug,
+                        source,
+                        json.dumps(rulers, ensure_ascii=False),
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
+                )
+                conn.commit()
+            return {"source": source, "rulers": rulers}
+
+        return {"source": "none", "rulers": []}
+
+    def compute_spatial_diff(
+        self, polity_slug: str, jdn_a: int, jdn_b: int
+    ) -> dict[str, Any]:
+        """Compute topological gained, lost, and retained MultiPolygons across real Cliopatria territories."""
+        by_slug = self.get_territories_by_slug()
+        candidates = by_slug.get(polity_slug, [])
+
+        terr_a = [
+            shape(t["geometry"])
+            for t in candidates
+            if t["start_jdn"] <= jdn_a <= t["end_jdn"]
+        ]
+        terr_b = [
+            shape(t["geometry"])
+            for t in candidates
+            if t["start_jdn"] <= jdn_b <= t["end_jdn"]
+        ]
+
+        geom_a = unary_union(terr_a) if terr_a else GeometryCollection()
+        geom_b = unary_union(terr_b) if terr_b else GeometryCollection()
+
+        gained = geom_b.difference(geom_a) if not geom_b.is_empty else GeometryCollection()
+        lost = geom_a.difference(geom_b) if not geom_a.is_empty else GeometryCollection()
+        retained = (
+            geom_a.intersection(geom_b)
+            if (not geom_a.is_empty and not geom_b.is_empty)
+            else GeometryCollection()
+        )
+
+        gained_geojson = ensure_multipolygon_geojson(gained)
+        lost_geojson = ensure_multipolygon_geojson(lost)
+        retained_geojson = ensure_multipolygon_geojson(retained)
+
+        area_a = compute_equal_area_sq_km(mapping(geom_a)) if not geom_a.is_empty else 0.0
+        area_b = compute_equal_area_sq_km(mapping(geom_b)) if not geom_b.is_empty else 0.0
+        gained_km2 = compute_equal_area_sq_km(gained_geojson) if gained_geojson else 0.0
+        lost_km2 = compute_equal_area_sq_km(lost_geojson) if lost_geojson else 0.0
+        retained_km2 = compute_equal_area_sq_km(retained_geojson) if retained_geojson else 0.0
+
+        features = []
+        if retained_geojson:
+            features.append(
+                {
+                    "type": "Feature",
+                    "properties": {"diff_type": "retained", "area_sq_km": retained_km2},
+                    "geometry": retained_geojson,
+                }
+            )
+        if gained_geojson:
+            features.append(
+                {
+                    "type": "Feature",
+                    "properties": {"diff_type": "gained", "area_sq_km": gained_km2},
+                    "geometry": gained_geojson,
+                }
+            )
+        if lost_geojson:
+            features.append(
+                {
+                    "type": "Feature",
+                    "properties": {"diff_type": "lost", "area_sq_km": lost_km2},
+                    "geometry": lost_geojson,
+                }
+            )
+
+        data = self.get_atlas_data()
+        demos = [d for d in data["demographics"] if d["polity_slug"] == polity_slug]
+        pop_a = next((d["population_est"] for d in demos if d["start_jdn"] <= jdn_a <= d["end_jdn"]), None)
+        pop_b = next((d["population_est"] for d in demos if d["start_jdn"] <= jdn_b <= d["end_jdn"]), None)
+
+        return {
+            "polity_slug": polity_slug,
+            "jdn_a": jdn_a,
+            "jdn_b": jdn_b,
+            "area_a_sq_km": area_a,
+            "area_b_sq_km": area_b,
+            "net_delta_sq_km": round(area_b - area_a, 1),
+            "gained_sq_km": gained_km2,
+            "lost_sq_km": lost_km2,
+            "retained_sq_km": retained_km2,
+            "population_a": pop_a,
+            "population_b": pop_b,
+            "diff_geojson": {"type": "FeatureCollection", "features": features},
+        }
+
+    def upsert_admin_territory(self, payload: dict[str, Any]) -> dict[str, Any]:
+        overrides = self._load_overrides()
+
+        geom_obj = shape(payload["geometry"])
+        clean_geom = ensure_multipolygon_geojson(geom_obj)
+        if not clean_geom:
+            raise ValueError("Invalid Polygon/MultiPolygon geometry.")
+
+        area_km2 = compute_equal_area_sq_km(clean_geom)
+        rep_pt = shape(clean_geom).representative_point()
+
+        data = self.get_atlas_data()
+        existing_polity = next((p for p in data["polities"] if p["slug"] == payload["polity_slug"]), None)
+        if not existing_polity:
+            new_polity = {
+                "slug": payload["polity_slug"],
+                "name_uz": payload.get("name_uz") or payload["polity_slug"],
+                "name_en": payload.get("name_en") or payload["polity_slug"],
+                "entity_type": payload.get("entity_type", "empire"),
+                "founded_jdn": payload["start_jdn"],
+                "dissolved_jdn": payload["end_jdn"],
+                "color_hex": payload.get("color_hex", "#2563eb"),
+                "capital_uz": "",
+                "capital_en": "",
+                "wikidata_qid": "",
+                "summary_uz": "Admin GIS Kurator paneli orqali kiritilgan davlat.",
+                "summary_en": "Curated historical polity added via Admin GIS Editor.",
+                "citation_codes": [payload["citation_short_code"]],
+            }
+            overrides["polities"] = [
+                p for p in overrides["polities"] if p["slug"] != new_polity["slug"]
+            ] + [new_polity]
+
+        citation_entry = {
+            "short_code": payload["citation_short_code"],
+            "title": payload["citation_title"],
+            "authors": "ChronoAtlas GIS Curators",
+            "publication_year": 2026,
+            "url_or_doi": "",
+        }
+        overrides["citations"] = [
+            c for c in overrides["citations"] if c["short_code"] != citation_entry["short_code"]
+        ] + [citation_entry]
+
+        terr_id = payload.get("territory_id") or f"ovr-{uuid.uuid4().hex[:10]}"
+        territory_record = {
+            "id": terr_id,
+            "polity_slug": payload["polity_slug"],
+            "sovereign_slug": payload.get("sovereign_slug") or None,
+            "start_jdn": payload["start_jdn"],
+            "end_jdn": payload["end_jdn"],
+            "date_precision": payload.get("date_precision", "year"),
+            "border_type": payload.get("border_type", "fixed"),
+            "area_sq_km": area_km2,
+            "confidence": payload.get("confidence", "high"),
+            "is_manual_override": True,
+            "citation_code": payload["citation_short_code"],
+            "label_point": [round(rep_pt.x, 3), round(rep_pt.y, 3)],
+            "geometry": clean_geom,
+        }
+        overrides["territories"] = [
+            t for t in overrides["territories"] if t["id"] != terr_id
+        ] + [territory_record]
+
+        OVERRIDES_PATH.write_text(
+            json.dumps(overrides, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        self._atlas_cache = None
+        return territory_record
+
+    # ---------------- Workspace Bookmarks, Notes & Feedback ----------------
+
+    def list_bookmarks(self, user_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM bookmarks WHERE user_id = ? ORDER BY created_at DESC",
+                (user_id,),
+            ).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "title": r["title"],
+                    "primary_jdn": r["primary_jdn"],
+                    "compare_jdn": r["compare_jdn"],
+                    "compare_mode": r["compare_mode"],
+                    "active_layers": json.loads(r["active_layers_json"]),
+                    "camera_state": json.loads(r["camera_state_json"]),
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    def create_bookmark(self, user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        bm_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO bookmarks (id, user_id, title, primary_jdn, compare_jdn, compare_mode, active_layers_json, camera_state_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    bm_id,
+                    user_id,
+                    payload["title"],
+                    payload["primary_jdn"],
+                    payload.get("compare_jdn"),
+                    payload.get("compare_mode", "none"),
+                    json.dumps(payload.get("active_layers", ["polities"])),
+                    json.dumps(payload["camera_state"]),
+                    now,
+                ),
+            )
+            conn.commit()
+        return {"id": bm_id, **payload, "created_at": now}
+
+    def delete_bookmark(self, user_id: str, bookmark_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM bookmarks WHERE id = ? AND user_id = ?", (bookmark_id, user_id)
+            )
+            conn.commit()
+
+    def list_notes(self, user_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM research_notes WHERE user_id = ? ORDER BY created_at DESC",
+                (user_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_note(self, user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        note_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO research_notes (id, user_id, title, body, target_jdn, lng, lat, polity_slug, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    note_id,
+                    user_id,
+                    payload["title"],
+                    payload["body"],
+                    payload["target_jdn"],
+                    payload["lng"],
+                    payload["lat"],
+                    payload.get("polity_slug"),
+                    now,
+                ),
+            )
+            conn.commit()
+        return {"id": note_id, "user_id": user_id, **payload, "created_at": now}
+
+    def delete_note(self, user_id: str, note_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM research_notes WHERE id = ? AND user_id = ?", (note_id, user_id)
+            )
+            conn.commit()
+
+    def list_feedback(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM feedback_tickets ORDER BY created_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_feedback(self, user: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+        fb_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO feedback_tickets (id, user_id, user_email, target_jdn, polity_slug, lng, lat, issue_description, suggested_citation, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
+                """,
+                (
+                    fb_id,
+                    user["id"],
+                    user["email"],
+                    payload["target_jdn"],
+                    payload.get("polity_slug"),
+                    payload.get("lng"),
+                    payload.get("lat"),
+                    payload["issue_description"],
+                    payload.get("suggested_citation", ""),
+                    now,
+                ),
+            )
+            conn.commit()
+        return {
+            "id": fb_id,
+            "user_email": user["email"],
+            "status": "open",
+            **payload,
+            "created_at": now,
+        }
+
+    def update_feedback_status(self, ticket_id: str, status_val: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE feedback_tickets SET status = ? WHERE id = ?", (status_val, ticket_id)
+            )
+            conn.commit()
+
+
+store = PlatformStore()

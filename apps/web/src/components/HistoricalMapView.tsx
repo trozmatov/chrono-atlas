@@ -1,0 +1,845 @@
+"use client";
+
+import React, { useEffect, useRef } from "react";
+import maplibregl, {
+  type ExpressionSpecification,
+  type FilterSpecification,
+  type GeoJSONSource,
+} from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import {
+  apiFetch,
+  type AtlasBundle,
+  type EpochChunkPayload,
+  type EpochIndexEntry,
+} from "@/lib/api";
+import {
+  CARTOGRAPHY_PALETTES,
+  createHistoricalBasemapStyle,
+} from "@/lib/historicalBasemap";
+import { formatJdnLabel, type DatePrecision, type Language } from "@/lib/jdn";
+import {
+  useAtlasStore,
+  type CameraState,
+  type LayerId,
+  type ProjectionMode,
+  type ThemeMode,
+} from "@/store/useAtlasStore";
+
+interface ResearchNotePin {
+  id: string;
+  title: string;
+  body: string;
+  target_jdn: number;
+  lng: number;
+  lat: number;
+}
+
+interface HistoricalMapViewProps {
+  instanceId: string;
+  jdn: number;
+  datePrecision: DatePrecision;
+  lang: Language;
+  projectionMode: ProjectionMode;
+  activeLayers: LayerId[];
+  bundle: AtlasBundle | null;
+  diffGeoJson?: GeoJSON.FeatureCollection | null;
+  notes?: ResearchNotePin[];
+  adminVertices?: [number, number][];
+  selectedPolitySlug: string | null;
+  camera: CameraState;
+  onCameraMove?: (cam: CameraState) => void;
+  onSelectPolity?: (slug: string) => void;
+  onMapCoordinateClick?: (coords: { lng: number; lat: number }) => boolean;
+  badgeText?: string;
+}
+
+// Shared in-memory epoch cache so Split-Screen, Swipe, and Timeline scrubbing never re-fetch chunks
+const epochChunkCache = new Map<
+  string,
+  { territories: GeoJSON.FeatureCollection; territory_labels: GeoJSON.FeatureCollection }
+>();
+const inflightEpochs = new Map<
+  string,
+  Promise<{ territories: GeoJSON.FeatureCollection; territory_labels: GeoJSON.FeatureCollection }>
+>();
+
+function resolveChunkId(jdn: number, epochs?: EpochIndexEntry[]): string | null {
+  if (!epochs || epochs.length === 0) return null;
+  for (const ep of epochs) {
+    if (jdn >= ep.min_jdn && jdn <= ep.max_jdn) {
+      return ep.chunk_id;
+    }
+  }
+  if (jdn < epochs[0].min_jdn) return epochs[0].chunk_id;
+  return epochs[epochs.length - 1].chunk_id;
+}
+
+function jdnFilter(jdn: number, extra?: ExpressionSpecification): FilterSpecification {
+  const base: FilterSpecification = [
+    "all",
+    ["<=", ["get", "start_jdn"], jdn],
+    [">=", ["get", "end_jdn"], jdn],
+  ];
+  if (extra) {
+    return ["all", ["<=", ["get", "start_jdn"], jdn], [">=", ["get", "end_jdn"], jdn], extra];
+  }
+  return base;
+}
+
+export function HistoricalMapView({
+  instanceId,
+  jdn,
+  datePrecision,
+  lang,
+  projectionMode,
+  activeLayers,
+  bundle,
+  diffGeoJson,
+  notes = [],
+  adminVertices = [],
+  selectedPolitySlug,
+  camera,
+  onCameraMove,
+  onSelectPolity,
+  onMapCoordinateClick,
+  badgeText,
+}: HistoricalMapViewProps) {
+  const token = useAtlasStore((s) => s.token);
+  const theme = useAtlasStore((s) => s.theme);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const readyRef = useRef(false);
+  const suppressMoveRef = useRef(false);
+  const loadedChunkIdRef = useRef<string | null>(null);
+
+  const bundleRef = useRef(bundle);
+  bundleRef.current = bundle;
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+  const diffRef = useRef(diffGeoJson);
+  diffRef.current = diffGeoJson;
+  const latestStateRef = useRef({
+    jdn,
+    activeLayers,
+    lang,
+    theme,
+    selectedPolitySlug,
+    projectionMode,
+    notes,
+    adminVertices,
+  });
+  latestStateRef.current = {
+    jdn,
+    activeLayers,
+    lang,
+    theme,
+    selectedPolitySlug,
+    projectionMode,
+    notes,
+    adminVertices,
+  };
+
+  const coordClickRef = useRef(onMapCoordinateClick);
+  coordClickRef.current = onMapCoordinateClick;
+  const selectPolityRef = useRef(onSelectPolity);
+  selectPolityRef.current = onSelectPolity;
+  const cameraMoveRef = useRef(onCameraMove);
+  cameraMoveRef.current = onCameraMove;
+
+  const ensureEpochChunkForMap = async (map: maplibregl.Map, targetJdn: number) => {
+    const curBundle = bundleRef.current;
+    if (!curBundle) return;
+
+    const targetChunkId = resolveChunkId(targetJdn, curBundle.epochs_index);
+    if (!targetChunkId) return;
+
+    if (loadedChunkIdRef.current === targetChunkId && epochChunkCache.has(targetChunkId)) {
+      return;
+    }
+
+    let payload = epochChunkCache.get(targetChunkId);
+    if (!payload) {
+      let pending = inflightEpochs.get(targetChunkId);
+      if (!pending) {
+        pending = apiFetch<EpochChunkPayload>(
+          `/atlas/epochs/${targetChunkId}`,
+          tokenRef.current
+        ).then((res) => {
+          const entry = {
+            territories: res.territories,
+            territory_labels: res.territory_labels,
+          };
+          epochChunkCache.set(targetChunkId, entry);
+          inflightEpochs.delete(targetChunkId);
+          return entry;
+        });
+        inflightEpochs.set(targetChunkId, pending);
+      }
+      try {
+        payload = await pending;
+      } catch {
+        inflightEpochs.delete(targetChunkId);
+        return;
+      }
+    }
+
+    if (!mapRef.current || !readyRef.current) return;
+    // Verify the user is still in this epoch chunk before swapping GeoJSON source
+    const latestWanted = resolveChunkId(
+      latestStateRef.current.jdn,
+      bundleRef.current?.epochs_index
+    );
+    if (latestWanted && latestWanted !== targetChunkId) return;
+
+    (map.getSource("territories") as GeoJSONSource | undefined)?.setData(payload.territories);
+    (map.getSource("territory-labels") as GeoJSONSource | undefined)?.setData(
+      payload.territory_labels
+    );
+    loadedChunkIdRef.current = targetChunkId;
+  };
+
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: createHistoricalBasemapStyle(latestStateRef.current.theme),
+      center: [camera.lng, camera.lat],
+      zoom: camera.zoom,
+      attributionControl: false,
+      canvasContextAttributes: { preserveDrawingBuffer: true },
+    });
+
+    mapRef.current = map;
+
+    map.on("load", () => {
+      map.setProjection({ type: latestStateRef.current.projectionMode });
+
+      const liveBundle = bundleRef.current;
+      if (liveBundle?.initial_chunk_id) {
+        epochChunkCache.set(liveBundle.initial_chunk_id, {
+          territories: liveBundle.territories,
+          territory_labels: liveBundle.territory_labels,
+        });
+        loadedChunkIdRef.current = liveBundle.initial_chunk_id;
+      }
+
+      const emptyFc: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
+      map.addSource("territories", { type: "geojson", data: liveBundle?.territories || emptyFc });
+      map.addSource("territory-labels", {
+        type: "geojson",
+        data: liveBundle?.territory_labels || emptyFc,
+      });
+      map.addSource("cultural", { type: "geojson", data: liveBundle?.cultural_layers || emptyFc });
+      map.addSource("trade", { type: "geojson", data: liveBundle?.trade_routes || emptyFc });
+      map.addSource("military", { type: "geojson", data: liveBundle?.military_events || emptyFc });
+      map.addSource("demographics", {
+        type: "geojson",
+        data: liveBundle?.demographics_points || emptyFc,
+      });
+      map.addSource("spatial-diff", { type: "geojson", data: diffRef.current || emptyFc });
+      map.addSource("research-notes", { type: "geojson", data: emptyFc });
+      map.addSource("admin-draw", { type: "geojson", data: emptyFc });
+
+      // 1. Cultural layer
+      map.addLayer({
+        id: "culture-fill",
+        type: "fill",
+        source: "cultural",
+        paint: {
+          "fill-color": ["get", "color_hex"],
+          "fill-opacity": 0.15,
+        },
+      });
+      map.addLayer({
+        id: "culture-outline",
+        type: "line",
+        source: "cultural",
+        paint: {
+          "line-color": ["get", "color_hex"],
+          "line-width": 1.4,
+          "line-dasharray": [4, 3],
+          "line-opacity": 0.6,
+        },
+      });
+
+      // 2. Polity Territories — Coastline-accurate Cliopatria polygons
+      map.addLayer({
+        id: "polities-fill",
+        type: "fill",
+        source: "territories",
+        paint: {
+          "fill-color": ["get", "color_hex"],
+          "fill-opacity": [
+            "case",
+            ["==", ["get", "border_type"], "nomadic_sphere"],
+            0.3,
+            ["!=", ["get", "sovereign_slug"], ""],
+            0.36,
+            0.46,
+          ],
+        },
+      });
+
+      // Natural Lakes & Rivers Overlay above empire fills so Aral Sea, Balkhash, Issyk-Kul,
+      // Baikal, Amu Darya, Syr Darya, Nile & Tigris remain crisp physical water features!
+      map.addLayer({
+        id: "overlay-natural-rivers",
+        type: "line",
+        source: "ne-rivers",
+        paint: {
+          "line-color": "#1d385c",
+          "line-width": 1.0,
+          "line-opacity": 0.72,
+        },
+      });
+      map.addLayer({
+        id: "overlay-natural-lakes-fill",
+        type: "fill",
+        source: "ne-lakes",
+        paint: {
+          "fill-color": "#081221",
+        },
+      });
+      map.addLayer({
+        id: "overlay-natural-lakes-line",
+        type: "line",
+        source: "ne-lakes",
+        paint: {
+          "line-color": "#283b57",
+          "line-width": 0.9,
+        },
+      });
+
+      // Fuzzy / Nomadic & Frontier Gradient Halo
+      map.addLayer({
+        id: "polities-nomadic-halo",
+        type: "line",
+        source: "territories",
+        paint: {
+          "line-color": ["get", "color_hex"],
+          "line-width": 7,
+          "line-blur": 6,
+          "line-opacity": 0.8,
+        },
+      });
+
+      // Fixed State Borders
+      map.addLayer({
+        id: "polities-fixed-border",
+        type: "line",
+        source: "territories",
+        paint: {
+          "line-color": ["get", "color_hex"],
+          "line-width": [
+            "case",
+            ["==", ["get", "polity_slug"], latestStateRef.current.selectedPolitySlug || ""],
+            3.2,
+            1.5,
+          ],
+          "line-opacity": 0.95,
+        },
+      });
+
+      // Vassal / Autonomous Ulus Dashed Suzerain Border
+      map.addLayer({
+        id: "polities-vassal-border",
+        type: "line",
+        source: "territories",
+        paint: {
+          "line-color": [
+            "case",
+            ["!=", ["get", "sovereign_color"], ""],
+            ["get", "sovereign_color"],
+            "#f8fafc",
+          ],
+          "line-width": 2.2,
+          "line-dasharray": [2, 2],
+        },
+      });
+
+      // Spatial Diff Overlay (Gained = Green, Lost = Red, Retained = Blue)
+      map.addLayer({
+        id: "spatial-diff-fill",
+        type: "fill",
+        source: "spatial-diff",
+        paint: {
+          "fill-color": [
+            "match",
+            ["get", "diff_type"],
+            "gained",
+            "#22c55e",
+            "lost",
+            "#ef4444",
+            "retained",
+            "#3b82f6",
+            "#94a3b8",
+          ],
+          "fill-opacity": 0.52,
+        },
+      });
+      map.addLayer({
+        id: "spatial-diff-line",
+        type: "line",
+        source: "spatial-diff",
+        paint: {
+          "line-color": [
+            "match",
+            ["get", "diff_type"],
+            "gained",
+            "#4ade80",
+            "lost",
+            "#f87171",
+            "retained",
+            "#60a5fa",
+            "#cbd5e1",
+          ],
+          "line-width": 2.0,
+        },
+      });
+
+      // 3. Trade Routes
+      map.addLayer({
+        id: "trade-lines",
+        type: "line",
+        source: "trade",
+        paint: {
+          "line-color": [
+            "match",
+            ["get", "route_type"],
+            "maritime",
+            "#38bdf8",
+            "#fbbf24",
+          ],
+          "line-width": 2.4,
+          "line-dasharray": [3, 2],
+          "line-opacity": 0.9,
+        },
+      });
+
+      // 4. Demographics Proportional Circles
+      map.addLayer({
+        id: "demographics-circles",
+        type: "circle",
+        source: "demographics",
+        paint: {
+          "circle-radius": [
+            "interpolate",
+            ["linear"],
+            ["get", "population_est"],
+            1_000_000,
+            7,
+            25_000_000,
+            16,
+            150_000_000,
+            28,
+          ],
+          "circle-color": "#10b981",
+          "circle-opacity": 0.35,
+          "circle-stroke-color": "#34d399",
+          "circle-stroke-width": 1.6,
+        },
+      });
+
+      // 5. Military Campaign Vectors & Battle Points
+      map.addLayer({
+        id: "military-campaigns",
+        type: "line",
+        source: "military",
+        paint: {
+          "line-color": "#f97316",
+          "line-width": 2.8,
+          "line-dasharray": [1.5, 1.5],
+        },
+      });
+
+      map.addLayer({
+        id: "military-battles",
+        type: "circle",
+        source: "military",
+        paint: {
+          "circle-radius": 6,
+          "circle-color": "#ef4444",
+          "circle-stroke-color": "#fef2f2",
+          "circle-stroke-width": 2,
+        },
+      });
+
+      // 6. Polity Labels
+      map.addLayer({
+        id: "polity-labels",
+        type: "symbol",
+        source: "territory-labels",
+        layout: {
+          "text-field": ["get", latestStateRef.current.lang === "uz" ? "name_uz" : "name_en"],
+          "text-font": ["Open Sans Regular"],
+          "text-size": [
+            "interpolate",
+            ["linear"],
+            ["get", "area_sq_km"],
+            20_000,
+            10,
+            500_000,
+            12,
+            3_000_000,
+            14,
+          ],
+          "text-max-width": 9,
+          "text-allow-overlap": false,
+          "symbol-sort-key": ["-", 0, ["get", "area_sq_km"]],
+        },
+        paint: {
+          "text-color": "#f8fafc",
+          "text-halo-color": "#081221",
+          "text-halo-width": 1.8,
+        },
+      });
+
+      // 7. Researcher Geo-Notes Pins
+      map.addLayer({
+        id: "notes-pins",
+        type: "circle",
+        source: "research-notes",
+        paint: {
+          "circle-radius": 7,
+          "circle-color": "#eab308",
+          "circle-stroke-color": "#0f172a",
+          "circle-stroke-width": 2,
+        },
+      });
+
+      // 8. Admin GIS Draw Preview
+      map.addLayer({
+        id: "admin-draw-fill",
+        type: "fill",
+        source: "admin-draw",
+        paint: {
+          "fill-color": "#38bdf8",
+          "fill-opacity": 0.3,
+        },
+      });
+      map.addLayer({
+        id: "admin-draw-line",
+        type: "line",
+        source: "admin-draw",
+        paint: {
+          "line-color": "#38bdf8",
+          "line-width": 2.5,
+        },
+      });
+
+      readyRef.current = true;
+      applyThemeColors(map, latestStateRef.current.theme);
+      applyFiltersAndVisibility(map);
+      void ensureEpochChunkForMap(map, latestStateRef.current.jdn);
+    });
+
+    map.on("moveend", () => {
+      if (suppressMoveRef.current || !cameraMoveRef.current) return;
+      const c = map.getCenter();
+      cameraMoveRef.current({
+        lng: Number(c.lng.toFixed(4)),
+        lat: Number(c.lat.toFixed(4)),
+        zoom: Number(map.getZoom().toFixed(2)),
+      });
+    });
+
+    map.on("click", (e) => {
+      if (coordClickRef.current) {
+        const consumed = coordClickRef.current({
+          lng: Number(e.lngLat.lng.toFixed(4)),
+          lat: Number(e.lngLat.lat.toFixed(4)),
+        });
+        if (consumed) return;
+      }
+
+      const battleFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["military-battles"],
+      });
+      if (battleFeatures.length > 0) {
+        const bp = battleFeatures[0].properties || {};
+        new maplibregl.Popup({ closeButton: true, maxWidth: "300px" })
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div style="color:#0f172a;font-size:12px;line-height:1.4">
+              <strong>⚔️ ${bp.name_uz || bp.name_en}</strong><br/>
+              <span style="color:#475569">${bp.outcome_uz || bp.outcome_en || ""}</span>
+            </div>`
+          )
+          .addTo(map);
+        return;
+      }
+
+      const features = map.queryRenderedFeatures(e.point, {
+        layers: ["polities-fill"],
+      });
+      if (features.length > 0 && selectPolityRef.current) {
+        const slug = features[0].properties?.polity_slug;
+        if (slug) selectPolityRef.current(String(slug));
+      }
+    });
+
+    return () => {
+      readyRef.current = false;
+      map.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instanceId]);
+
+  const applyThemeColors = (map: maplibregl.Map, activeTheme: ThemeMode) => {
+    const p = CARTOGRAPHY_PALETTES[activeTheme];
+    if (map.getLayer("ocean-background")) {
+      map.setPaintProperty("ocean-background", "background-color", p.ocean);
+    }
+    if (map.getLayer("physical-landmass")) {
+      map.setPaintProperty("physical-landmass", "fill-color", p.land);
+    }
+    if (map.getLayer("physical-coastlines")) {
+      map.setPaintProperty("physical-coastlines", "line-color", p.coastline);
+    }
+    if (map.getLayer("base-rivers")) {
+      map.setPaintProperty("base-rivers", "line-color", p.river);
+    }
+    if (map.getLayer("base-natural-lakes")) {
+      map.setPaintProperty("base-natural-lakes", "fill-color", p.ocean);
+    }
+    if (map.getLayer("overlay-natural-rivers")) {
+      map.setPaintProperty("overlay-natural-rivers", "line-color", p.river);
+    }
+    if (map.getLayer("overlay-natural-lakes-fill")) {
+      map.setPaintProperty("overlay-natural-lakes-fill", "fill-color", p.ocean);
+    }
+    if (map.getLayer("overlay-natural-lakes-line")) {
+      map.setPaintProperty("overlay-natural-lakes-line", "line-color", p.coastline);
+    }
+    if (map.getLayer("trade-lines")) {
+      map.setPaintProperty("trade-lines", "line-color", [
+        "match",
+        ["get", "route_type"],
+        "maritime",
+        p.maritimeRoute,
+        p.overlandRoute,
+      ]);
+    }
+    if (map.getLayer("polity-labels")) {
+      map.setPaintProperty("polity-labels", "text-color", p.labelText);
+      map.setPaintProperty("polity-labels", "text-halo-color", p.labelHalo);
+    }
+    if (map.getLayer("polities-vassal-border")) {
+      map.setPaintProperty("polities-vassal-border", "line-color", [
+        "case",
+        ["!=", ["get", "sovereign_color"], ""],
+        ["get", "sovereign_color"],
+        p.vassalFallback,
+      ]);
+    }
+  };
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    applyThemeColors(map, theme);
+  }, [theme]);
+
+  const applyFiltersAndVisibility = (map: maplibregl.Map) => {
+    const cur = latestStateRef.current;
+    const curDiff = diffRef.current;
+    const showPolities = cur.activeLayers.includes("polities") && !curDiff;
+    const showMilitary = cur.activeLayers.includes("military");
+    const showTrade = cur.activeLayers.includes("trade");
+    const showDemo = cur.activeLayers.includes("demographics");
+    const showCulture = cur.activeLayers.includes("culture");
+
+    const setVis = (id: string, visible: boolean) => {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+      }
+    };
+
+    setVis("polities-fill", showPolities);
+    setVis("polities-nomadic-halo", showPolities);
+    setVis("polities-fixed-border", showPolities);
+    setVis("polities-vassal-border", showPolities);
+    setVis("polity-labels", showPolities);
+
+    setVis("spatial-diff-fill", Boolean(curDiff));
+    setVis("spatial-diff-line", Boolean(curDiff));
+
+    setVis("military-campaigns", showMilitary);
+    setVis("military-battles", showMilitary);
+    setVis("trade-lines", showTrade);
+    setVis("demographics-circles", showDemo);
+    setVis("culture-fill", showCulture);
+    setVis("culture-outline", showCulture);
+
+    // 60 FPS GPU JDN Filters
+    map.setFilter("polities-fill", jdnFilter(cur.jdn));
+    map.setFilter(
+      "polities-nomadic-halo",
+      jdnFilter(cur.jdn, [
+        "in",
+        ["get", "border_type"],
+        ["literal", ["nomadic_sphere", "frontier_gradient"]],
+      ])
+    );
+    map.setFilter(
+      "polities-fixed-border",
+      jdnFilter(cur.jdn, ["==", ["get", "border_type"], "fixed"])
+    );
+    map.setFilter(
+      "polities-vassal-border",
+      jdnFilter(cur.jdn, ["!=", ["get", "sovereign_slug"], ""])
+    );
+    map.setFilter("polity-labels", jdnFilter(cur.jdn));
+
+    map.setFilter("culture-fill", jdnFilter(cur.jdn));
+    map.setFilter("culture-outline", jdnFilter(cur.jdn));
+    map.setFilter("trade-lines", jdnFilter(cur.jdn));
+    map.setFilter("demographics-circles", jdnFilter(cur.jdn));
+    map.setFilter(
+      "military-campaigns",
+      jdnFilter(cur.jdn, ["==", ["geometry-type"], "LineString"])
+    );
+    map.setFilter(
+      "military-battles",
+      jdnFilter(cur.jdn, ["==", ["geometry-type"], "Point"])
+    );
+
+    if (map.getLayer("polity-labels")) {
+      map.setLayoutProperty("polity-labels", "text-field", [
+        "get",
+        cur.lang === "uz" ? "name_uz" : "name_en",
+      ]);
+    }
+    if (map.getLayer("polities-fixed-border")) {
+      map.setPaintProperty("polities-fixed-border", "line-width", [
+        "case",
+        ["==", ["get", "polity_slug"], cur.selectedPolitySlug || ""],
+        3.2,
+        1.5,
+      ]);
+    }
+  };
+
+  // Update GeoJSON sources when bundle arrives or refreshes (e.g. after Admin GIS edit)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!bundle) return;
+    epochChunkCache.clear();
+    if (bundle.initial_chunk_id) {
+      epochChunkCache.set(bundle.initial_chunk_id, {
+        territories: bundle.territories,
+        territory_labels: bundle.territory_labels,
+      });
+    }
+    loadedChunkIdRef.current = null;
+    if (!map || !readyRef.current) return;
+
+    (map.getSource("cultural") as GeoJSONSource | undefined)?.setData(bundle.cultural_layers);
+    (map.getSource("trade") as GeoJSONSource | undefined)?.setData(bundle.trade_routes);
+    (map.getSource("military") as GeoJSONSource | undefined)?.setData(bundle.military_events);
+    (map.getSource("demographics") as GeoJSONSource | undefined)?.setData(
+      bundle.demographics_points
+    );
+    void ensureEpochChunkForMap(map, jdn);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bundle]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const emptyFc: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
+    (map.getSource("spatial-diff") as GeoJSONSource | undefined)?.setData(diffGeoJson || emptyFc);
+    applyFiltersAndVisibility(map);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [diffGeoJson]);
+
+  // Update JDN (auto-swapping epoch chunk if crossing epoch boundary), Layers, Language at 60 FPS
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    void ensureEpochChunkForMap(map, jdn);
+    applyFiltersAndVisibility(map);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jdn, activeLayers, lang, selectedPolitySlug]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    map.setProjection({ type: projectionMode });
+  }, [projectionMode]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const c = map.getCenter();
+    const dist = Math.hypot(c.lng - camera.lng, c.lat - camera.lat);
+    const zoomDiff = Math.abs(map.getZoom() - camera.zoom);
+    if (dist > 0.02 || zoomDiff > 0.03) {
+      suppressMoveRef.current = true;
+      map.jumpTo({ center: [camera.lng, camera.lat], zoom: camera.zoom });
+      setTimeout(() => {
+        suppressMoveRef.current = false;
+      }, 40);
+    }
+  }, [camera]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const notesFc: GeoJSON.FeatureCollection = {
+      type: "FeatureCollection",
+      features: notes.map((n) => ({
+        type: "Feature",
+        properties: { title: n.title, body: n.body },
+        geometry: { type: "Point", coordinates: [n.lng, n.lat] },
+      })),
+    };
+    (map.getSource("research-notes") as GeoJSONSource | undefined)?.setData(notesFc);
+
+    const drawFeatures: GeoJSON.Feature[] = [];
+    if (adminVertices.length >= 3) {
+      drawFeatures.push({
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "Polygon",
+          coordinates: [[...adminVertices, adminVertices[0]]],
+        },
+      });
+    } else if (adminVertices.length === 2) {
+      drawFeatures.push({
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "LineString",
+          coordinates: adminVertices,
+        },
+      });
+    }
+    (map.getSource("admin-draw") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: drawFeatures,
+    });
+  }, [notes, adminVertices]);
+
+  return (
+    <div className="relative w-full h-full select-none">
+      <div ref={containerRef} className="w-full h-full" />
+      <div className="absolute top-3 left-3 z-10 pointer-events-none flex items-center gap-2">
+        <div className="px-3 py-1.5 rounded-lg bg-white/90 dark:bg-slate-950/85 backdrop-blur border border-slate-300 dark:border-slate-700/80 shadow-lg transition-colors">
+          {badgeText && (
+            <span className="text-[10px] uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold block">
+              {badgeText}
+            </span>
+          )}
+          <span className="text-sm font-bold text-slate-900 dark:text-white">
+            {formatJdnLabel(jdn, lang, datePrecision)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

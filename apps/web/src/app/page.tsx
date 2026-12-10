@@ -1,0 +1,577 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Bookmark,
+  Columns2,
+  Compass,
+  GitCompare,
+  Globe2,
+  Layers,
+  LogOut,
+  Map as MapIcon,
+  Moon,
+  ShieldAlert,
+  SplitSquareHorizontal,
+  Sun,
+} from "lucide-react";
+import { AdminCuratorModal } from "@/components/AdminCuratorModal";
+import { HistoricalMapView } from "@/components/HistoricalMapView";
+import { InspectorDrawer, type SpatialDiffResult } from "@/components/InspectorDrawer";
+import { LoginGate } from "@/components/LoginGate";
+import { TimelineScrubber } from "@/components/TimelineScrubber";
+import { WorkspaceModal, type SavedNote } from "@/components/WorkspaceModal";
+import { apiFetch, type AtlasBundle, type AuthUser } from "@/lib/api";
+import { t } from "@/lib/i18n";
+import {
+  useAtlasStore,
+  type CompareMode,
+  type LayerId,
+  type ThemeMode,
+} from "@/store/useAtlasStore";
+
+export default function ChronoAtlasApp() {
+  const {
+    token,
+    user,
+    lang,
+    theme,
+    projectionMode,
+    primaryJdn,
+    compareJdn,
+    datePrecision,
+    compareMode,
+    diffPolitySlug,
+    activeLayers,
+    selectedPolitySlug,
+    camera,
+    pinNoteMode,
+    adminDrawMode,
+    adminVertices,
+    setAuth,
+    logout,
+    setLang,
+    setTheme,
+    toggleTheme,
+    setProjectionMode,
+    setCompareMode,
+    toggleLayer,
+    setSelectedPolitySlug,
+    setCamera,
+    setPendingNoteCoords,
+    setAdminDrawMode,
+    addAdminVertex,
+  } = useAtlasStore();
+
+  const [authChecked, setAuthChecked] = useState(false);
+  const [bundle, setBundle] = useState<AtlasBundle | null>(null);
+  const [notes, setNotes] = useState<SavedNote[]>([]);
+  const [diffResult, setDiffResult] = useState<SpatialDiffResult | null>(null);
+  const [swipePercent, setSwipePercent] = useState(50);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [layersDockOpen, setLayersDockOpen] = useState(true);
+
+  // Restore saved theme & auth token on mount
+  useEffect(() => {
+    const savedTheme = (window.localStorage.getItem("chronoatlas_theme") as ThemeMode) || "light";
+    setTheme(savedTheme === "dark" ? "dark" : "light");
+
+    const saved = window.localStorage.getItem("chronoatlas_token");
+    if (!saved) {
+      setAuthChecked(true);
+      return;
+    }
+    apiFetch<{ user: AuthUser }>("/auth/me", saved)
+      .then((res) => {
+        setAuth(saved, res.user);
+      })
+      .catch(() => {
+        window.localStorage.removeItem("chronoatlas_token");
+      })
+      .finally(() => {
+        setAuthChecked(true);
+      });
+  }, [setAuth, setTheme]);
+
+  const loadBundleAndNotes = useCallback(async () => {
+    if (!token) return;
+    const [bRes, nRes] = await Promise.all([
+      apiFetch<AtlasBundle>("/atlas/bundle", token),
+      apiFetch<{ notes: SavedNote[] }>("/workspace/notes", token),
+    ]);
+    setBundle(bRes);
+    setNotes(nRes.notes);
+  }, [token]);
+
+  useEffect(() => {
+    loadBundleAndNotes();
+  }, [loadBundleAndNotes]);
+
+  // Compute topological Spatial Diff whenever in diff mode
+  useEffect(() => {
+    if (!token || compareMode !== "diff" || !diffPolitySlug) {
+      setDiffResult(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch<SpatialDiffResult>(
+      `/analysis/diff?polity_slug=${diffPolitySlug}&jdn_a=${compareJdn}&jdn_b=${primaryJdn}`,
+      token
+    )
+      .then((res) => {
+        if (!cancelled) setDiffResult(res);
+      })
+      .catch(() => {
+        if (!cancelled) setDiffResult(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, compareMode, diffPolitySlug, compareJdn, primaryJdn]);
+
+  const handleCoordinateClick = useCallback(
+    (coords: { lng: number; lat: number }): boolean => {
+      if (pinNoteMode) {
+        setPendingNoteCoords(coords);
+        setWorkspaceOpen(true);
+        return true;
+      }
+      if (adminDrawMode) {
+        addAdminVertex([coords.lng, coords.lat]);
+        return true;
+      }
+      return false;
+    },
+    [pinNoteMode, adminDrawMode, setPendingNoteCoords, addAdminVertex]
+  );
+
+  if (!authChecked) {
+    return (
+      <div className="h-screen w-screen bg-slate-100 dark:bg-slate-950 flex items-center justify-center text-slate-500 dark:text-slate-400 text-sm">
+        ChronoAtlas yuklanmoqda...
+      </div>
+    );
+  }
+
+  if (!token || !user) {
+    return <LoginGate />;
+  }
+
+  const layerItems: {
+    id: LayerId;
+    labelKey:
+      | "layerPolities"
+      | "layerMilitary"
+      | "layerTrade"
+      | "layerDemographics"
+      | "layerCulture";
+    dot: string;
+  }[] = [
+    { id: "polities", labelKey: "layerPolities", dot: "#2563eb" },
+    { id: "military", labelKey: "layerMilitary", dot: "#dc2626" },
+    { id: "trade", labelKey: "layerTrade", dot: "#d97706" },
+    { id: "demographics", labelKey: "layerDemographics", dot: "#059669" },
+    { id: "culture", labelKey: "layerCulture", dot: "#9333ea" },
+  ];
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
+      {/* Top Research Command Bar */}
+      <header className="h-14 shrink-0 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between gap-4 z-30 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-blue-600/15 border border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400">
+            <Compass className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-sm tracking-tight">{t(lang, "appTitle")}</span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-semibold">
+                {user.role.toUpperCase()}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 hidden xl:block">
+              {user.full_name} • {user.institution || user.email}
+            </div>
+          </div>
+        </div>
+
+        {/* Center Mode Switchers: 2D/3D Globe + Comparison Suite */}
+        <div className="flex items-center gap-2">
+          {/* 2D Vector <-> 3D Globe */}
+          <div className="flex items-center bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg p-0.5">
+            <button
+              type="button"
+              onClick={() => setProjectionMode("mercator")}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                projectionMode === "mercator"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              <span>{t(lang, "projection2D")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setProjectionMode("globe")}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                projectionMode === "globe"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <Globe2 className="w-3.5 h-3.5" />
+              <span>{t(lang, "projection3D")}</span>
+            </button>
+          </div>
+
+          {/* 3 Comparison Modes + Single View */}
+          <div className="flex items-center bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg p-0.5">
+            {(
+              [
+                { mode: "none", label: t(lang, "compareNone"), icon: null },
+                { mode: "split", label: t(lang, "compareSplit"), icon: Columns2 },
+                { mode: "swipe", label: t(lang, "compareSwipe"), icon: SplitSquareHorizontal },
+                { mode: "diff", label: t(lang, "compareDiff"), icon: GitCompare },
+              ] as { mode: CompareMode; label: string; icon: React.ElementType | null }[]
+            ).map(({ mode, label, icon: Icon }) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setCompareMode(mode)}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                  compareMode === mode
+                    ? "bg-amber-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                {Icon && <Icon className="w-3.5 h-3.5" />}
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Right Actions: Workspace/Export, Admin GIS, Theme Switcher, Language, Logout */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWorkspaceOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 transition"
+          >
+            <Bookmark className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            <span>{t(lang, "workspaceBtn")}</span>
+          </button>
+
+          {(user.role === "admin" || user.role === "curator") && (
+            <button
+              type="button"
+              onClick={() => setAdminOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-600/35 text-xs font-semibold text-emerald-700 dark:text-emerald-300 transition"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>{t(lang, "adminBtn")}</span>
+            </button>
+          )}
+
+          {/* Light (Classic Atlas) <-> Dark Mode Switcher */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="Toggle Light/Dark theme"
+            title={theme === "light" ? t(lang, "themeDark") : t(lang, "themeLight")}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-950 hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 transition"
+          >
+            {theme === "light" ? (
+              <>
+                <Sun className="w-4 h-4 text-amber-500" />
+                <span className="hidden md:inline">{t(lang, "themeLight")}</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-4 h-4 text-blue-400" />
+                <span className="hidden md:inline">{t(lang, "themeDark")}</span>
+              </>
+            )}
+          </button>
+
+          <div className="flex items-center bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg p-0.5">
+            <button
+              type="button"
+              onClick={() => setLang("uz")}
+              className={`px-2 py-1 text-xs font-semibold rounded ${
+                lang === "uz"
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-600 dark:text-slate-400"
+              }`}
+            >
+              UZ
+            </button>
+            <button
+              type="button"
+              onClick={() => setLang("en")}
+              className={`px-2 py-1 text-xs font-semibold rounded ${
+                lang === "en"
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-600 dark:text-slate-400"
+              }`}
+            >
+              EN
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={logout}
+            title={t(lang, "logout")}
+            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 hover:bg-red-100 dark:hover:bg-red-950/60 text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-300 border border-slate-300 dark:border-slate-800"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Workspace Stage */}
+      <div className="flex-1 flex min-h-0 relative">
+        {/* Floating Analytical Layers & Border Semantics Legend */}
+        <div className="absolute bottom-4 left-4 z-20 flex flex-col gap-2">
+          {pinNoteMode && (
+            <div className="px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold shadow-lg">
+              📍 {t(lang, "pinNoteActive")}
+            </div>
+          )}
+
+          {adminDrawMode && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-white/95 dark:bg-blue-950/95 border border-blue-500 text-xs space-y-2 shadow-xl">
+              <div className="font-bold text-blue-700 dark:text-blue-200">
+                ✏️ GIS Poligon Chizish: {adminVertices.length} nuqta
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminDrawMode(false);
+                    setAdminOpen(true);
+                  }}
+                  className="px-3 py-1 rounded bg-emerald-600 text-white font-semibold"
+                >
+                  Yakunlash & Saqlash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminDrawMode(false)}
+                  className="px-2.5 py-1 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                >
+                  Bekor qilish
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="bg-white/95 dark:bg-slate-950/90 backdrop-blur-md border border-slate-300 dark:border-slate-800 rounded-xl shadow-xl w-60 overflow-hidden transition-colors">
+            <button
+              type="button"
+              onClick={() => setLayersDockOpen((o) => !o)}
+              className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 border-b border-slate-200 dark:border-slate-800/80"
+            >
+              <span className="flex items-center gap-2">
+                <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                {t(lang, "layersTitle")}
+              </span>
+              <span className="text-slate-500">{layersDockOpen ? "−" : "+"}</span>
+            </button>
+
+            {layersDockOpen && (
+              <div className="p-3 space-y-3 text-xs">
+                <div className="space-y-1.5">
+                  {layerItems.map((item) => {
+                    const checked = activeLayers.includes(item.id);
+                    return (
+                      <label
+                        key={item.id}
+                        className="flex items-center justify-between cursor-pointer py-0.5"
+                      >
+                        <span className="flex items-center gap-2 text-slate-800 dark:text-slate-200">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full"
+                            style={{ backgroundColor: item.dot }}
+                          />
+                          {t(lang, item.labelKey)}
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleLayer(item.id)}
+                          className="accent-blue-600 rounded"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800/90 space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
+                  <div className="font-semibold text-slate-800 dark:text-slate-300 mb-1">
+                    {t(lang, "legendTitle")}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 h-0.5 bg-blue-600 dark:bg-blue-400 inline-block" />
+                    <span>{t(lang, "borderFixed")}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 h-1.5 bg-amber-500/60 blur-[1px] inline-block rounded" />
+                    <span>{t(lang, "borderNomadic")}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 border-t-2 border-dashed border-sky-600 dark:border-sky-300 inline-block" />
+                    <span>{t(lang, "borderVassal")}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Center Map Canvas Container */}
+        <div className="flex-1 relative min-w-0 h-full">
+          {compareMode === "split" ? (
+            <div className="w-full h-full grid grid-cols-2 divide-x-2 divide-amber-500/70">
+              <HistoricalMapView
+                instanceId="split-left"
+                jdn={compareJdn}
+                datePrecision={datePrecision}
+                lang={lang}
+                projectionMode={projectionMode}
+                activeLayers={activeLayers}
+                bundle={bundle}
+                notes={notes}
+                selectedPolitySlug={selectedPolitySlug}
+                camera={camera}
+                onCameraMove={setCamera}
+                onSelectPolity={setSelectedPolitySlug}
+                badgeText={t(lang, "periodA")}
+              />
+              <HistoricalMapView
+                instanceId="split-right"
+                jdn={primaryJdn}
+                datePrecision={datePrecision}
+                lang={lang}
+                projectionMode={projectionMode}
+                activeLayers={activeLayers}
+                bundle={bundle}
+                notes={notes}
+                selectedPolitySlug={selectedPolitySlug}
+                camera={camera}
+                onCameraMove={setCamera}
+                onSelectPolity={setSelectedPolitySlug}
+                badgeText={t(lang, "periodB")}
+              />
+            </div>
+          ) : compareMode === "swipe" ? (
+            <div className="relative w-full h-full overflow-hidden">
+              <div className="absolute inset-0">
+                <HistoricalMapView
+                  instanceId="swipe-base"
+                  jdn={compareJdn}
+                  datePrecision={datePrecision}
+                  lang={lang}
+                  projectionMode={projectionMode}
+                  activeLayers={activeLayers}
+                  bundle={bundle}
+                  selectedPolitySlug={selectedPolitySlug}
+                  camera={camera}
+                  onCameraMove={setCamera}
+                  onSelectPolity={setSelectedPolitySlug}
+                  badgeText={t(lang, "periodA")}
+                />
+              </div>
+
+              <div
+                className="absolute inset-0"
+                style={{ clipPath: `inset(0 0 0 ${swipePercent}%)` }}
+              >
+                <HistoricalMapView
+                  instanceId="swipe-top"
+                  jdn={primaryJdn}
+                  datePrecision={datePrecision}
+                  lang={lang}
+                  projectionMode={projectionMode}
+                  activeLayers={activeLayers}
+                  bundle={bundle}
+                  selectedPolitySlug={selectedPolitySlug}
+                  camera={camera}
+                  onCameraMove={setCamera}
+                  onSelectPolity={setSelectedPolitySlug}
+                  badgeText={t(lang, "periodB")}
+                />
+              </div>
+
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-amber-500 z-20 pointer-events-none"
+                style={{ left: `${swipePercent}%` }}
+              >
+                <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 px-2 py-1 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold shadow-lg">
+                  ⇔
+                </div>
+              </div>
+
+              <input
+                type="range"
+                min={5}
+                max={95}
+                value={swipePercent}
+                onChange={(e) => setSwipePercent(Number(e.target.value))}
+                aria-label="Swipe comparison curtain"
+                className="absolute top-4 left-1/2 -translate-x-1/2 w-64 z-20 accent-amber-500 cursor-ew-resize"
+              />
+            </div>
+          ) : (
+            <HistoricalMapView
+              instanceId="primary-map"
+              jdn={primaryJdn}
+              datePrecision={datePrecision}
+              lang={lang}
+              projectionMode={projectionMode}
+              activeLayers={activeLayers}
+              bundle={bundle}
+              diffGeoJson={compareMode === "diff" ? diffResult?.diff_geojson || null : null}
+              notes={notes}
+              adminVertices={adminVertices}
+              selectedPolitySlug={selectedPolitySlug}
+              camera={camera}
+              onCameraMove={setCamera}
+              onSelectPolity={setSelectedPolitySlug}
+              onMapCoordinateClick={handleCoordinateClick}
+              badgeText={compareMode === "diff" ? "SPATIAL DIFF (A → B)" : undefined}
+            />
+          )}
+        </div>
+
+        {/* Right Polity, Dynasty & Diff Inspector Drawer */}
+        <InspectorDrawer
+          politiesMeta={bundle?.polities_meta || []}
+          diffResult={diffResult}
+        />
+      </div>
+
+      {/* Bottom 60 FPS GPU JDN Timeline Scrubber */}
+      <TimelineScrubber />
+
+      {/* Researcher Workspace & Export Modal */}
+      <WorkspaceModal
+        open={workspaceOpen}
+        onClose={() => setWorkspaceOpen(false)}
+        bundle={bundle}
+        notes={notes}
+        onRefreshNotes={loadBundleAndNotes}
+      />
+
+      {/* Closed Admin GIS Curator Modal */}
+      <AdminCuratorModal
+        open={adminOpen}
+        onClose={() => setAdminOpen(false)}
+        onAtlasUpdated={loadBundleAndNotes}
+      />
+    </div>
+  );
+}

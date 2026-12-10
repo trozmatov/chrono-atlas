@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --atlas-ocean: #b9daf0;
+  --atlas-text: #0f172a;
+  --atlas-scroll-track: #f1f5f9;
+  --atlas-scroll-thumb: #cbd5e1;
+}
+
+html.dark {
+  --atlas-ocean: #081221;
+  --atlas-text: #f8fafc;
+  --atlas-scroll-track: #0f172a;
+  --atlas-scroll-thumb: #334155;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--atlas-ocean);
+  color: var(--atlas-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--atlas-scroll-track);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--atlas-scroll-thumb);
+  border-radius: 3px;
+}

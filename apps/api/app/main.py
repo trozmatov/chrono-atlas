@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import os
+import secrets
 import sqlite3
+import uuid
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import Response
 
 from app.core.jdn import date_to_jdn, jdn_to_date
 from app.core.security import (
@@ -20,9 +23,12 @@ from app.schemas import (
     FeedbackStatusUpdate,
     LoginRequest,
     NoteCreateRequest,
+    QuizRecordSubmitRequest,
+    QuizRoomCreateRequest,
     TerritoryUpsertRequest,
     UserCreateRequest,
 )
+from app.services.quiz_engine import PlayerSession, quiz_manager
 from app.services.spatial_store import store
 
 app = FastAPI(
@@ -247,3 +253,208 @@ def admin_create_user(
     except sqlite3.IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Bu email allaqachon ro'yxatdan o'tgan.") from exc
     return {"user": created}
+
+
+# ---------------- Interactive Map Quiz (1v1 Records & Kahoot WebSocket) ----------------
+
+
+@app.get("/api/quiz/records")
+def get_quiz_records(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"records": store.get_quiz_records(user["id"])}
+
+
+@app.post("/api/quiz/records")
+def submit_quiz_record(
+    req: QuizRecordSubmitRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    record = store.upsert_quiz_record(
+        user_id=user["id"],
+        region_id=req.region_id,
+        score=req.score,
+        player_name=req.player_name,
+    )
+    return {"record": record}
+
+
+@app.post("/api/quiz/rooms")
+def create_quiz_room(
+    req: QuizRoomCreateRequest,
+    _user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        room = quiz_manager.create_room(
+            region_id=req.region_id,
+            subregion_id=req.subregion_id,
+            question_count=req.question_count,
+            time_limit=req.time_limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "pin": room.pin,
+        "host_token": room.host_token,
+        "region_id": room.region["id"],
+        "region_name_uz": room.region["name_uz"],
+        "subregion_id": room.subregion["id"],
+        "question_count": len(room.questions),
+        "time_limit": room.time_limit,
+    }
+
+
+@app.get("/api/quiz/rooms/{pin}/info")
+def get_quiz_room_info(pin: str) -> dict[str, Any]:
+    """Public endpoint for student phones to validate a PIN before opening WebSocket."""
+    room = quiz_manager.get_room(pin)
+    if not room:
+        raise HTTPException(status_code=404, detail="Bunday PIN-kodli o'yin topilmadi.")
+    return {
+        "pin": room.pin,
+        "locked": room.locked,
+        "phase": room.phase,
+        "region_name_uz": room.region["name_uz"],
+        "subregion_name_uz": room.subregion["name_uz"],
+        "player_count": len(room.active_players),
+    }
+
+
+@app.get("/api/quiz/rooms/{pin}/export.csv")
+def export_quiz_room_csv(
+    pin: str,
+    token: str = Query(..., description="Host token"),
+) -> Response:
+    room = quiz_manager.get_room(pin)
+    if not room:
+        raise HTTPException(status_code=404, detail="O'yin topilmadi.")
+    if not secrets.compare_digest(room.host_token, token):
+        raise HTTPException(status_code=403, detail="Ruxsat yo'q.")
+    csv_text = room.export_csv()
+    return Response(
+        content=csv_text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="viktorina_{pin}_natijalar.csv"'
+        },
+    )
+
+
+@app.websocket("/ws/quiz/{pin}")
+async def quiz_websocket_endpoint(
+    websocket: WebSocket,
+    pin: str,
+    role: str = Query("player"),
+    token: str = Query(""),
+    name: str = Query(""),
+    session_token: str = Query(""),
+) -> None:
+    room = quiz_manager.get_room(pin)
+    if not room:
+        await websocket.accept()
+        await websocket.send_json({"type": "error", "detail": "O'yin xonasi topilmadi."})
+        await websocket.close(code=4004)
+        return
+
+    if role == "host":
+        if not token or not secrets.compare_digest(room.host_token, token):
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "detail": "Host token noto'g'ri."})
+            await websocket.close(code=4001)
+            return
+
+        await websocket.accept()
+        room.host_ws = websocket
+        await room.send_state_to_host()
+
+        try:
+            while True:
+                msg = await websocket.receive_json()
+                action = msg.get("action")
+                if action == "start_game":
+                    if room.phase == "lobby":
+                        await room.start_question(0)
+                elif action == "next_step":
+                    await room.next_step()
+                elif action == "toggle_lock":
+                    await room.toggle_lock()
+                elif action == "kick_player":
+                    pid = str(msg.get("player_id") or "")
+                    if pid:
+                        await room.kick_player(pid)
+                elif action == "ping":
+                    await websocket.send_json({"type": "pong"})
+        except WebSocketDisconnect:
+            if room.host_ws is websocket:
+                room.host_ws = None
+        return
+
+    # Public student player connection
+    clean_name = name.strip()[:32]
+    existing_player = room.players.get(session_token) if session_token else None
+
+    if existing_player:
+        if existing_player.kicked:
+            await websocket.accept()
+            await websocket.send_json({"type": "kicked"})
+            await websocket.close(code=4003)
+            return
+        player = existing_player
+        player.ws = websocket
+        player.connected = True
+    else:
+        if room.locked:
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "detail": "Xona o'qituvchi tomonidan qulflangan."})
+            await websocket.close(code=4002)
+            return
+        if not clean_name:
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "detail": "Ismingizni kiriting."})
+            await websocket.close(code=4000)
+            return
+
+        # Deduplicate visible name gently if duplicate student joins
+        existing_names = {p.name.lower() for p in room.active_players}
+        final_name = clean_name
+        suffix = 2
+        while final_name.lower() in existing_names:
+            final_name = f"{clean_name[:28]} ({suffix})"
+            suffix += 1
+
+        new_session = str(uuid.uuid4())
+        player = PlayerSession(
+            player_id=uuid.uuid4().hex[:10],
+            session_token=new_session,
+            name=final_name,
+            ws=websocket,
+            connected=True,
+        )
+        room.players[new_session] = player
+
+    await websocket.accept()
+    await websocket.send_json(
+        {
+            "type": "joined",
+            "pin": room.pin,
+            "player_id": player.player_id,
+            "session_token": player.session_token,
+            "name": player.name,
+            "region_name_uz": room.region["name_uz"],
+        }
+    )
+    await room.send_state_to_player(player)
+    await room.send_state_to_host()
+
+    try:
+        while True:
+            msg = await websocket.receive_json()
+            action = msg.get("action")
+            if action == "submit_answer":
+                choice = str(msg.get("choice") or "").upper()
+                await room.submit_answer(player, choice)
+            elif action == "ping":
+                await websocket.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        if player.ws is websocket:
+            player.connected = False
+            player.ws = None
+            await room.send_state_to_host()

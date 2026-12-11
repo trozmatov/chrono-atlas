@@ -1,6 +1,17 @@
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8010/api";
 
+export function getWsBaseUrl(): string {
+  const base = API_BASE.replace(/\/api\/?$/, "");
+  if (base.startsWith("https://")) {
+    return "wss://" + base.slice("https://".length);
+  }
+  if (base.startsWith("http://")) {
+    return "ws://" + base.slice("http://".length);
+  }
+  return base;
+}
+
 export interface AuthUser {
   id: string;
   email: string;

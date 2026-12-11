@@ -68,6 +68,7 @@ export const UI_TEXT = {
     pinNoteActive: "Xaritada kerakli joyni bosing...",
     themeLight: "Yorug' Atlas",
     themeDark: "Tungi rejim",
+    quizBtn: "Viktorina",
   },
   en: {
     appTitle: "ChronoAtlas",
@@ -136,6 +137,7 @@ export const UI_TEXT = {
     pinNoteActive: "Click any coordinate on map...",
     themeLight: "Light Atlas",
     themeDark: "Dark Mode",
+    quizBtn: "Map Quiz",
   },
 } as const;
 

@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Bookmark,
   Columns2,
   Compass,
+  Gamepad2,
   GitCompare,
   Globe2,
   Layers,
@@ -246,8 +248,16 @@ export default function ChronoAtlasApp() {
           </div>
         </div>
 
-        {/* Right Actions: Workspace/Export, Admin GIS, Theme Switcher, Language, Logout */}
+        {/* Right Actions: Quiz, Workspace/Export, Admin GIS, Theme Switcher, Language, Logout */}
         <div className="flex items-center gap-2">
+          <Link
+            href="/quiz"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shadow-sm transition"
+          >
+            <Gamepad2 className="w-3.5 h-3.5" />
+            <span>{t(lang, "quizBtn")}</span>
+          </Link>
+
           <button
             type="button"
             onClick={() => setWorkspaceOpen(true)}

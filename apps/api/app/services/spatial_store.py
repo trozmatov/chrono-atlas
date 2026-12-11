@@ -136,6 +136,16 @@ class PlatformStore:
                     status TEXT NOT NULL DEFAULT 'open',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS quiz_records (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    region_id TEXT NOT NULL,
+                    best_score INTEGER NOT NULL,
+                    best_player_name TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(user_id, region_id)
+                );
                 """
             )
 
@@ -916,6 +926,62 @@ class PlatformStore:
                 "UPDATE feedback_tickets SET status = ? WHERE id = ?", (status_val, ticket_id)
             )
             conn.commit()
+
+    # ---------------- Quiz 1v1 High-Score Records ----------------
+
+    def get_quiz_records(self, user_id: str) -> dict[str, dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT region_id, best_score, best_player_name, updated_at FROM quiz_records WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+            return {
+                r["region_id"]: {
+                    "best_score": r["best_score"],
+                    "best_player_name": r["best_player_name"],
+                    "updated_at": r["updated_at"],
+                }
+                for r in rows
+            }
+
+    def upsert_quiz_record(
+        self, user_id: str, region_id: str, score: int, player_name: str
+    ) -> dict[str, Any]:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT id, best_score, best_player_name, updated_at FROM quiz_records WHERE user_id = ? AND region_id = ?",
+                (user_id, region_id),
+            ).fetchone()
+            if existing and existing["best_score"] >= score:
+                return {
+                    "region_id": region_id,
+                    "best_score": existing["best_score"],
+                    "best_player_name": existing["best_player_name"],
+                    "updated_at": existing["updated_at"],
+                    "is_new_record": False,
+                }
+
+            rec_id = existing["id"] if existing else str(uuid.uuid4())
+            conn.execute(
+                """
+                INSERT INTO quiz_records (id, user_id, region_id, best_score, best_player_name, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, region_id) DO UPDATE SET
+                    best_score = excluded.best_score,
+                    best_player_name = excluded.best_player_name,
+                    updated_at = excluded.updated_at
+                """,
+                (rec_id, user_id, region_id, score, player_name.strip(), now),
+            )
+            conn.commit()
+        return {
+            "region_id": region_id,
+            "best_score": score,
+            "best_player_name": player_name.strip(),
+            "updated_at": now,
+            "is_new_record": True,
+        }
 
 
 store = PlatformStore()

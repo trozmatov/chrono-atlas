@@ -1,0 +1,580 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Crown,
+  Download,
+  Flame,
+  Lock,
+  LogOut,
+  Play,
+  RotateCcw,
+  Unlock,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import { API_BASE, getWsBaseUrl } from "@/lib/api";
+import { playCorrect, playTick, playVictory } from "@/lib/quizAudio";
+import {
+  OPTION_STYLE,
+  type KahootHostState,
+  type QuizOptionLetter,
+  type QuizRegionDef,
+  type QuizSubregionDef,
+} from "@/lib/quizTypes";
+import { ConfettiOverlay } from "./ConfettiOverlay";
+import { QuizMapCanvas } from "./QuizMapCanvas";
+
+interface KahootHostProps {
+  pin: string;
+  hostToken: string;
+  region: QuizRegionDef;
+  subregion: QuizSubregionDef;
+  geojson: GeoJSON.FeatureCollection;
+  onNewGame: () => void;
+  onBackToLobby: () => void;
+}
+
+const LETTERS: QuizOptionLetter[] = ["A", "B", "C", "D"];
+
+export function KahootHost({
+  pin,
+  hostToken,
+  region,
+  subregion,
+  geojson,
+  onNewGame,
+  onBackToLobby,
+}: KahootHostProps) {
+  const [state, setState] = useState<KahootHostState>({
+    type: "state",
+    phase: "lobby",
+    pin,
+    locked: false,
+    players: [],
+  });
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [localTimer, setLocalTimer] = useState(20);
+  const [wsStatus, setWsStatus] = useState<"connecting" | "open" | "closed">("connecting");
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const soundRef = useRef(soundEnabled);
+  soundRef.current = soundEnabled;
+  const lastPhaseRef = useRef<string>("lobby");
+
+  const playUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/play?pin=${pin}`
+      : `/play?pin=${pin}`;
+
+  useEffect(() => {
+    const wsUrl = `${getWsBaseUrl()}/ws/quiz/${pin}?role=host&token=${encodeURIComponent(
+      hostToken
+    )}`;
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+
+    ws.onopen = () => setWsStatus("open");
+    ws.onclose = () => setWsStatus("closed");
+    ws.onmessage = (evt) => {
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === "state") {
+          const next = msg as KahootHostState;
+          setState(next);
+          if (typeof next.remaining_seconds === "number") {
+            setLocalTimer(next.remaining_seconds);
+          }
+          if (next.phase !== lastPhaseRef.current) {
+            if (next.phase === "reveal") {
+              playCorrect(soundRef.current);
+            } else if (next.phase === "podium") {
+              playVictory(soundRef.current);
+            }
+            lastPhaseRef.current = next.phase;
+          }
+        }
+      } catch {
+        // ignore malformed message
+      }
+    };
+
+    const pingId = window.setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ action: "ping" }));
+      }
+    }, 20000);
+
+    return () => {
+      window.clearInterval(pingId);
+      ws.close();
+      wsRef.current = null;
+    };
+  }, [pin, hostToken]);
+
+  // Smooth local countdown ticking on Smartboard
+  useEffect(() => {
+    if (state.phase !== "question") return;
+    const id = window.setInterval(() => {
+      setLocalTimer((prev) => {
+        if (prev <= 1) return 0;
+        if (prev <= 6) playTick(soundRef.current);
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [state.phase, state.question_index]);
+
+  const sendAction = (action: string, extra: Record<string, unknown> = {}) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ action, ...extra }));
+    }
+  };
+
+  const activeBbox = state.question?.bbox || subregion.bbox;
+
+  // ---------------- LOBBY PHASE ----------------
+  if (state.phase === "lobby") {
+    const players = state.players || [];
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col">
+        <header className="h-16 px-6 border-b border-slate-800 bg-slate-900/90 flex items-center justify-between">
+          <div>
+            <div className="text-xs uppercase tracking-wider text-indigo-400 font-bold">
+              Onlayn Viktorina (Kahoot Rejimi)
+            </div>
+            <div className="text-lg font-black">
+              {region.name_uz} • <span className="text-slate-400 font-semibold">{subregion.name_uz}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => sendAction("toggle_lock")}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-bold transition ${
+                state.locked
+                  ? "bg-amber-600/20 border-amber-500 text-amber-300"
+                  : "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700"
+              }`}
+            >
+              {state.locked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+              <span>{state.locked ? "Lobbi qulflangan" : "Lobbini qulflash"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((s) => !s)}
+              className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200"
+            >
+              {soundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5 text-slate-500" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={onBackToLobby}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-bold text-slate-200"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Chiqish</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-6xl w-full mx-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Join PIN & QR Code */}
+          <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-3xl p-7 text-center space-y-5 shadow-2xl">
+            <div className="text-xs uppercase tracking-widest text-slate-400 font-bold">
+              O&apos;quvchilar telefonida qo&apos;shilish uchun
+            </div>
+
+            <div className="bg-slate-950 border-2 border-indigo-500/60 rounded-2xl py-4 px-5">
+              <div className="text-xs text-indigo-300 font-semibold mb-1">O&apos;YIN PIN-KODI</div>
+              <div className="text-5xl sm:text-6xl font-black tracking-[0.18em] text-white font-mono">
+                {pin}
+              </div>
+            </div>
+
+            <div className="inline-block p-4 bg-white rounded-2xl shadow-lg">
+              <QRCodeSVG value={playUrl} size={196} level="M" />
+            </div>
+
+            <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 break-all font-mono">
+              {playUrl}
+            </div>
+
+            <button
+              type="button"
+              disabled={players.length === 0 || wsStatus !== "open"}
+              onClick={() => sendAction("start_game")}
+              className="w-full py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-black text-xl flex items-center justify-center gap-2.5 shadow-xl shadow-emerald-600/25 transition"
+            >
+              <Play className="w-6 h-6 fill-current" />
+              <span>Boshlash ({players.length} o&apos;quvchi)</span>
+            </button>
+          </div>
+
+          {/* Right: Live Connected Students */}
+          <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-3xl p-6 min-h-[420px] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
+              <div className="flex items-center gap-2.5">
+                <Users className="w-6 h-6 text-indigo-400" />
+                <h2 className="text-xl font-black">Qo&apos;shilgan o&apos;quvchilar</h2>
+              </div>
+              <span className="px-3.5 py-1 rounded-full bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 font-bold text-sm">
+                {players.length} ishtirokchi
+              </span>
+            </div>
+
+            {players.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center text-slate-400 space-y-2 py-12">
+                <Users className="w-12 h-12 text-slate-700" />
+                <p className="text-base font-semibold text-slate-300">
+                  O&apos;quvchilar kutilmoqda...
+                </p>
+                <p className="text-xs max-w-sm">
+                  O&apos;quvchilar QR-kodni skanerlab yoki /play sahifasida PIN-kod va ismini kiritib qo&apos;shiladi.
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-3 content-start">
+                {players.map((pl) => (
+                  <div
+                    key={pl.player_id}
+                    className={`flex items-center gap-2.5 px-4 py-2.5 rounded-2xl border text-base font-bold transition ${
+                      pl.connected
+                        ? "bg-slate-800 border-slate-700 text-white"
+                        : "bg-slate-950 border-slate-800 text-slate-500"
+                    }`}
+                  >
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full ${
+                        pl.connected ? "bg-emerald-400" : "bg-slate-600"
+                      }`}
+                    />
+                    <span>{pl.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => sendAction("kick_player", { player_id: pl.player_id })}
+                      title="Chiqarib yuborish"
+                      className="p-0.5 rounded-full text-slate-400 hover:text-red-400 hover:bg-slate-900"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // ---------------- PODIUM PHASE ----------------
+  if (state.phase === "podium") {
+    const lb = state.leaderboard || [];
+    const top1 = lb[0];
+    const top2 = lb[1];
+    const top3 = lb[2];
+    const exportHref = `${API_BASE}/quiz/rooms/${pin}/export.csv?token=${encodeURIComponent(
+      hostToken
+    )}`;
+
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 relative overflow-hidden">
+        <ConfettiOverlay active={true} />
+        <div className="relative z-10 max-w-4xl w-full space-y-8 text-center">
+          <div>
+            <span className="text-xs uppercase tracking-widest px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 font-bold">
+              {region.name_uz} • Yakuniy Natijalar
+            </span>
+            <h1 className="text-4xl sm:text-5xl font-black mt-3">G&apos;oliblar Podiumi!</h1>
+          </div>
+
+          {/* 2nd - 1st - 3rd Podium */}
+          <div className="grid grid-cols-3 gap-4 items-end max-w-3xl mx-auto pt-4">
+            {/* 2nd Place */}
+            <div className="bg-slate-900 border-2 border-slate-500/70 rounded-t-3xl p-5 flex flex-col items-center justify-end min-h-[200px]">
+              <div className="text-3xl font-black text-slate-300 mb-1">2</div>
+              <div className="text-lg font-bold text-white truncate max-w-full">
+                {top2 ? top2.name : "—"}
+              </div>
+              <div className="text-2xl font-black text-slate-300 mt-1">
+                {top2 ? top2.score : 0}
+              </div>
+              <div className="text-xs text-slate-400">
+                {top2 ? `${top2.correct_count} to'g'ri` : ""}
+              </div>
+            </div>
+
+            {/* 1st Place */}
+            <div className="bg-gradient-to-b from-amber-500/25 to-slate-900 border-2 border-amber-400 rounded-t-3xl p-6 flex flex-col items-center justify-end min-h-[260px] shadow-2xl shadow-amber-500/20">
+              <Crown className="w-10 h-10 text-amber-400 mb-2" />
+              <div className="text-4xl font-black text-amber-400 mb-1">1</div>
+              <div className="text-2xl font-black text-white truncate max-w-full">
+                {top1 ? top1.name : "—"}
+              </div>
+              <div className="text-3xl font-black text-amber-300 mt-1">
+                {top1 ? top1.score : 0}
+              </div>
+              <div className="text-xs text-amber-200/80">
+                {top1 ? `${top1.correct_count} to'g'ri` : ""}
+              </div>
+            </div>
+
+            {/* 3rd Place */}
+            <div className="bg-slate-900 border-2 border-amber-700/70 rounded-t-3xl p-5 flex flex-col items-center justify-end min-h-[165px]">
+              <div className="text-2xl font-black text-amber-600 mb-1">3</div>
+              <div className="text-lg font-bold text-white truncate max-w-full">
+                {top3 ? top3.name : "—"}
+              </div>
+              <div className="text-xl font-black text-amber-500 mt-1">
+                {top3 ? top3.score : 0}
+              </div>
+              <div className="text-xs text-slate-400">
+                {top3 ? `${top3.correct_count} to'g'ri` : ""}
+              </div>
+            </div>
+          </div>
+
+          {/* Remaining Top Players */}
+          {lb.length > 3 && (
+            <div className="max-w-xl mx-auto bg-slate-900/90 border border-slate-800 rounded-2xl p-4 space-y-2 text-left">
+              {lb.slice(3, 8).map((r) => (
+                <div
+                  key={r.player_id}
+                  className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950 text-sm"
+                >
+                  <span className="font-bold text-slate-200">
+                    {r.rank}. {r.name}
+                  </span>
+                  <span className="font-black text-indigo-300">{r.score} ball</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <a
+              href={exportHref}
+              className="flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm transition"
+            >
+              <Download className="w-4 h-4" />
+              <span>Natijalarni CSV yuklab olish</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={onNewGame}
+              className="flex items-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm transition"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Yangi o&apos;yin</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onBackToLobby}
+              className="px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-sm transition"
+            >
+              Bosh sahifaga qaytish
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------- LEADERBOARD PHASE ----------------
+  if (state.phase === "leaderboard") {
+    const lb = state.leaderboard || [];
+    const isLast = (state.question_index ?? 0) + 1 >= (state.total_questions ?? 1);
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col">
+        <header className="h-16 px-6 border-b border-slate-800 bg-slate-900 flex items-center justify-between">
+          <div className="font-bold text-lg">
+            Reyting jadvali • Savol {(state.question_index ?? 0) + 1} / {state.total_questions}
+          </div>
+          <button
+            type="button"
+            onClick={() => sendAction("next_step")}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm"
+          >
+            <span>{isLast ? "Podiumni ko'rish" : "Keyingi savol"}</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </header>
+
+        <main className="flex-1 max-w-3xl w-full mx-auto p-6 space-y-3">
+          {lb.slice(0, 10).map((r) => (
+            <div
+              key={r.player_id}
+              className={`flex items-center justify-between px-5 py-3.5 rounded-2xl border ${
+                r.rank === 1
+                  ? "bg-amber-500/15 border-amber-400/70"
+                  : r.rank === 2
+                  ? "bg-slate-800/90 border-slate-500/60"
+                  : r.rank === 3
+                  ? "bg-amber-900/20 border-amber-700/60"
+                  : "bg-slate-900 border-slate-800"
+              }`}
+            >
+              <div className="flex items-center gap-4">
+                <span className="w-8 h-8 rounded-full bg-slate-950 border border-slate-700 flex items-center justify-center font-black text-base">
+                  {r.rank}
+                </span>
+                <span className="text-xl font-bold text-white">{r.name}</span>
+                {r.streak >= 2 && (
+                  <span className="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-orange-500/20 border border-orange-400/50 text-orange-300 text-xs font-bold">
+                    <Flame className="w-3.5 h-3.5" />
+                    {r.streak} seriya
+                  </span>
+                )}
+              </div>
+              <div className="text-2xl font-black text-indigo-300">{r.score}</div>
+            </div>
+          ))}
+        </main>
+      </div>
+    );
+  }
+
+  // ---------------- QUESTION & REVEAL PHASES ----------------
+  const isReveal = state.phase === "reveal";
+  const dist = state.distribution || {};
+  const maxVotes = Math.max(1, ...LETTERS.map((l) => dist[l] || 0));
+
+  return (
+    <div className="h-screen w-screen bg-slate-950 text-white flex flex-col overflow-hidden">
+      {/* Top Question Banner */}
+      <header className="h-20 shrink-0 bg-slate-900 border-b border-slate-800 px-6 flex items-center justify-between gap-4 z-20">
+        <div className="flex items-center gap-4">
+          <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-slate-200">
+            Savol {(state.question_index ?? 0) + 1} / {state.total_questions}
+          </div>
+          <div>
+            <div className="text-xs text-slate-400 uppercase tracking-wider font-semibold">
+              {isReveal ? "To'g'ri javob:" : "Xaritadan toping:"}
+            </div>
+            <div className="text-2xl sm:text-3xl font-black text-white leading-none">
+              {isReveal ? state.correct_name_uz : state.question?.name_uz}
+            </div>
+            {region.id === "uzbekistan" && (
+              <div className="text-xs text-amber-300 font-medium mt-0.5">
+                Markazi: {isReveal ? state.capital_uz : state.question?.capital_uz}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          {!isReveal ? (
+            <>
+              <div className="px-4 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-indigo-300">
+                {state.answered_count ?? 0} / {state.total_players ?? 0} javob berdi
+              </div>
+              <div
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl border font-black text-2xl min-w-[92px] justify-center ${
+                  localTimer <= 5
+                    ? "bg-red-600/25 border-red-500 text-red-300 animate-pulse"
+                    : "bg-slate-950 border-slate-700 text-amber-300"
+                }`}
+              >
+                <Clock className="w-5 h-5" />
+                <span>{localTimer}s</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => sendAction("next_step")}
+                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-sm font-bold text-white"
+              >
+                Vaqtni tugatish
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => sendAction("next_step")}
+              className="flex items-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-base font-black text-white shadow-lg"
+            >
+              <span>Reytingni ko&apos;rsatish</span>
+              <ArrowRight className="w-5 h-5" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSoundEnabled((s) => !s)}
+            className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200"
+          >
+            {soundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5 text-slate-500" />}
+          </button>
+        </div>
+      </header>
+
+      {/* Map + Optional Reveal Distribution Chart */}
+      <div className="flex-1 relative min-h-0">
+        <QuizMapCanvas
+          instanceId="kahoot-host-map"
+          geojson={geojson}
+          regionFilterId={region.id}
+          subregionFilterId={subregion.id}
+          bbox={region.id === "historical" ? activeBbox : subregion.bbox}
+          correctId={isReveal ? state.correct_item_id || null : null}
+          hoverable={false}
+          markers={state.markers || []}
+          revealedLetter={isReveal ? state.correct_letter || null : null}
+        />
+
+        {/* Reveal Bar Chart Overlay */}
+        {isReveal && (
+          <div className="absolute bottom-5 left-5 z-20 bg-slate-950/92 backdrop-blur-md border border-slate-700 rounded-2xl p-4 w-80 shadow-2xl space-y-2.5">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Javoblar taqsimoti ({state.total_players ?? 0} o&apos;quvchi)
+            </div>
+            {LETTERS.map((letter) => {
+              const st = OPTION_STYLE[letter];
+              const count = dist[letter] || 0;
+              const pct = Math.round((count / maxVotes) * 100);
+              const isWinner = letter === state.correct_letter;
+              return (
+                <div key={letter} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        className="inline-flex items-center justify-center w-6 h-6 rounded text-white text-xs"
+                        style={{ backgroundColor: st.hex }}
+                      >
+                        {st.symbol}
+                      </span>
+                      <span>Variant {letter}</span>
+                      {isWinner && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
+                    </span>
+                    <span className="text-white">{count} ta</span>
+                  </div>
+                  <div className="h-2.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.max(count > 0 ? 10 : 0, pct)}%`,
+                        backgroundColor: isWinner ? "#22c55e" : st.hex,
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

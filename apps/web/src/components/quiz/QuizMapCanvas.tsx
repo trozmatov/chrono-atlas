@@ -1,0 +1,340 @@
+"use client";
+
+import React, { useEffect, useRef } from "react";
+import maplibregl, { type GeoJSONSource, type StyleSpecification } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import { LocateFixed } from "lucide-react";
+import { OPTION_STYLE, type QuizMarker, type QuizOptionLetter } from "@/lib/quizTypes";
+
+interface QuizMapCanvasProps {
+  instanceId: string;
+  geojson: GeoJSON.FeatureCollection | null;
+  regionFilterId: string;
+  subregionFilterId: string;
+  bbox: [number, number, number, number];
+  correctId?: string | null;
+  wrongId?: string | null;
+  hoverable?: boolean;
+  markers?: QuizMarker[];
+  revealedLetter?: QuizOptionLetter | null;
+  onPickFeature?: (featureId: string, nameUz: string) => void;
+}
+
+function createCleanQuizStyle(): StyleSpecification {
+  return {
+    version: 8,
+    name: "ChronoAtlas Clean Distraction-Free Quiz Map",
+    sources: {
+      "bg-land": {
+        type: "geojson",
+        data: "/basemap/land.geojson",
+      },
+    },
+    layers: [
+      {
+        id: "quiz-ocean",
+        type: "background",
+        paint: {
+          "background-color": "#bae6fd",
+        },
+      },
+      {
+        id: "quiz-bg-land",
+        type: "fill",
+        source: "bg-land",
+        paint: {
+          "fill-color": "#e2e8f0",
+        },
+      },
+      {
+        id: "quiz-bg-coast",
+        type: "line",
+        source: "bg-land",
+        paint: {
+          "line-color": "#94a3b8",
+          "line-width": 0.7,
+        },
+      },
+    ],
+  };
+}
+
+export function QuizMapCanvas({
+  instanceId,
+  geojson,
+  regionFilterId,
+  subregionFilterId,
+  bbox,
+  correctId = null,
+  wrongId = null,
+  hoverable = true,
+  markers = [],
+  revealedLetter = null,
+  onPickFeature,
+}: QuizMapCanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const readyRef = useRef(false);
+  const htmlMarkersRef = useRef<maplibregl.Marker[]>([]);
+
+  const onPickRef = useRef(onPickFeature);
+  onPickRef.current = onPickFeature;
+  const hoverableRef = useRef(hoverable);
+  hoverableRef.current = hoverable;
+  const bboxRef = useRef(bbox);
+  bboxRef.current = bbox;
+
+  // Build filtered FeatureCollection & small hit-circle Points
+  const buildFilteredCollections = () => {
+    if (!geojson) {
+      const empty: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
+      return { polyFc: empty, smallPtFc: empty };
+    }
+
+    const filteredFeatures = geojson.features.filter((f) => {
+      const p = f.properties || {};
+      if (regionFilterId === "historical") {
+        // Historical shows only the selected era polygons cleanly without overlap
+        return p.subregion === subregionFilterId;
+      }
+      if (regionFilterId === "world" || regionFilterId === "uzbekistan") {
+        if (subregionFilterId !== "all" && p.subregion !== subregionFilterId) return false;
+        return true;
+      }
+      if (p.region !== regionFilterId) return false;
+      if (subregionFilterId !== "all" && p.subregion !== subregionFilterId) return false;
+      return true;
+    });
+
+    const smallPoints: GeoJSON.Feature[] = filteredFeatures
+      .filter((f) => Boolean(f.properties?.is_small))
+      .map((f) => ({
+        type: "Feature",
+        id: f.id,
+        properties: { ...(f.properties || {}) },
+        geometry: {
+          type: "Point",
+          coordinates: [Number(f.properties?.lng || 0), Number(f.properties?.lat || 0)],
+        },
+      }));
+
+    return {
+      polyFc: { type: "FeatureCollection" as const, features: filteredFeatures },
+      smallPtFc: { type: "FeatureCollection" as const, features: smallPoints },
+    };
+  };
+
+  const recenterMap = () => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const [minx, miny, maxx, maxy] = bboxRef.current;
+    map.fitBounds(
+      [
+        [minx, miny],
+        [maxx, maxy],
+      ],
+      { padding: 28, duration: 450, maxZoom: 8.5 }
+    );
+  };
+
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: createCleanQuizStyle(),
+      bounds: [
+        [bbox[0], bbox[1]],
+        [bbox[2], bbox[3]],
+      ],
+      fitBoundsOptions: { padding: 28, maxZoom: 8.5 },
+      attributionControl: false,
+      renderWorldCopies: false,
+    });
+    mapRef.current = map;
+
+    map.on("load", () => {
+      const { polyFc, smallPtFc } = buildFilteredCollections();
+      map.addSource("quiz-polygons", { type: "geojson", data: polyFc });
+      map.addSource("quiz-small-pts", { type: "geojson", data: smallPtFc });
+
+      map.addLayer({
+        id: "quiz-polygons-fill",
+        type: "fill",
+        source: "quiz-polygons",
+        paint: {
+          "fill-color": "#ffffff",
+          "fill-opacity": 0.96,
+        },
+      });
+
+      map.addLayer({
+        id: "quiz-polygons-line",
+        type: "line",
+        source: "quiz-polygons",
+        paint: {
+          "line-color": "#475569",
+          "line-width": 1.35,
+        },
+      });
+
+      // Permanent circular touch hit-targets for micro-states & Tashkent City
+      map.addLayer({
+        id: "quiz-small-targets",
+        type: "circle",
+        source: "quiz-small-pts",
+        paint: {
+          "circle-radius": 10,
+          "circle-color": "#ffffff",
+          "circle-opacity": 0.9,
+          "circle-stroke-color": "#334155",
+          "circle-stroke-width": 2,
+        },
+      });
+
+      map.on("mousemove", (e) => {
+        if (!hoverableRef.current) {
+          map.getCanvas().style.cursor = "";
+          return;
+        }
+        const hits = map.queryRenderedFeatures(e.point, {
+          layers: ["quiz-small-targets", "quiz-polygons-fill"],
+        });
+        map.getCanvas().style.cursor = hits.length > 0 ? "pointer" : "";
+      });
+
+      map.on("click", (e) => {
+        if (!onPickRef.current) return;
+        // Check small circular hit-targets FIRST (so Tashkent City takes precedence over Tashkent Region)
+        const smallHits = map.queryRenderedFeatures(e.point, {
+          layers: ["quiz-small-targets"],
+        });
+        if (smallHits.length > 0) {
+          const p = smallHits[0].properties || {};
+          if (p.id) {
+            onPickRef.current(String(p.id), String(p.name_uz || p.id));
+            return;
+          }
+        }
+
+        const polyHits = map.queryRenderedFeatures(e.point, {
+          layers: ["quiz-polygons-fill"],
+        });
+        if (polyHits.length > 0) {
+          const p = polyHits[0].properties || {};
+          if (p.id) {
+            onPickRef.current(String(p.id), String(p.name_uz || p.id));
+          }
+        }
+      });
+
+      readyRef.current = true;
+      updatePaintColors(map);
+      recenterMap();
+    });
+
+    return () => {
+      htmlMarkersRef.current.forEach((m) => m.remove());
+      htmlMarkersRef.current = [];
+      readyRef.current = false;
+      map.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instanceId]);
+
+  const updatePaintColors = (map: maplibregl.Map) => {
+    const cId = correctId || "__none__";
+    const wId = wrongId || "__none__";
+    const fillExpr: maplibregl.ExpressionSpecification = [
+      "case",
+      ["==", ["get", "id"], cId],
+      "#22c55e",
+      ["==", ["get", "id"], wId],
+      "#ef4444",
+      "#ffffff",
+    ];
+    if (map.getLayer("quiz-polygons-fill")) {
+      map.setPaintProperty("quiz-polygons-fill", "fill-color", fillExpr);
+    }
+    if (map.getLayer("quiz-small-targets")) {
+      map.setPaintProperty("quiz-small-targets", "circle-color", fillExpr);
+    }
+  };
+
+  // Update GeoJSON data when region/subregion changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const { polyFc, smallPtFc } = buildFilteredCollections();
+    (map.getSource("quiz-polygons") as GeoJSONSource | undefined)?.setData(polyFc);
+    (map.getSource("quiz-small-pts") as GeoJSONSource | undefined)?.setData(smallPtFc);
+    recenterMap();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geojson, regionFilterId, subregionFilterId, bbox[0], bbox[1], bbox[2], bbox[3]]);
+
+  // Update green/red highlight paints
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    updatePaintColors(map);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [correctId, wrongId]);
+
+  // Mount high-contrast 4 Kahoot markers (A▲ B◆ C● D■)
+  useEffect(() => {
+    const map = mapRef.current;
+    htmlMarkersRef.current.forEach((m) => m.remove());
+    htmlMarkersRef.current = [];
+    if (!map || markers.length === 0) return;
+
+    for (const mk of markers) {
+      const st = OPTION_STYLE[mk.letter];
+      const isRevealed = Boolean(revealedLetter);
+      const isWinner = isRevealed && mk.letter === revealedLetter;
+      const isDimmed = isRevealed && mk.letter !== revealedLetter;
+
+      const el = document.createElement("div");
+      el.className = "pointer-events-none select-none transition-all duration-300";
+      el.innerHTML = `
+        <div style="
+          display:flex;
+          align-items:center;
+          gap:5px;
+          padding:6px 11px;
+          border-radius:9999px;
+          background:${isWinner ? "#16a34a" : st.hex};
+          color:#ffffff;
+          font-weight:900;
+          font-size:17px;
+          line-height:1;
+          border:3px solid #ffffff;
+          box-shadow:0 6px 18px rgba(15,23,42,0.55);
+          opacity:${isDimmed ? "0.28" : "1"};
+          transform:scale(${isWinner ? "1.22" : isDimmed ? "0.86" : "1"});
+        ">
+          <span>${mk.letter}</span>
+          <span style="font-size:15px;">${st.symbol}</span>
+        </div>
+      `;
+      const marker = new maplibregl.Marker({ element: el, anchor: "center" })
+        .setLngLat([mk.lng, mk.lat])
+        .addTo(map);
+      htmlMarkersRef.current.push(marker);
+    }
+  }, [markers, revealedLetter]);
+
+  return (
+    <div className="relative w-full h-full">
+      <div ref={containerRef} className="w-full h-full" />
+      <button
+        type="button"
+        onClick={recenterMap}
+        title="Xaritani markazga qaytarish"
+        className="absolute bottom-3 right-3 z-10 p-2 rounded-xl bg-slate-900/85 hover:bg-slate-800 text-white border border-slate-600/80 shadow-lg backdrop-blur transition"
+      >
+        <LocateFixed className="w-4 h-4" />
+      </button>
+    </div>
+  );
+}

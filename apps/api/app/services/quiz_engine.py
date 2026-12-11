@@ -1,0 +1,574 @@
+"""Real-time Kahoot-style Interactive Map Quiz Engine over FastAPI WebSockets."""
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import json
+import math
+import random
+import secrets
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from fastapi import WebSocket
+
+CATALOG_PATH = Path(__file__).resolve().parents[1] / "static_data" / "quiz_catalog.json"
+LETTERS = ["A", "B", "C", "D"]
+
+
+def load_quiz_catalog() -> dict[str, Any]:
+    if not CATALOG_PATH.exists():
+        return {"regions": [], "items": []}
+    return json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+
+
+def _ang_dist(a: dict[str, Any], b: dict[str, Any]) -> float:
+    return math.hypot(float(a["lng"]) - float(b["lng"]), float(a["lat"]) - float(b["lat"]))
+
+
+def build_question_markers(
+    target: dict[str, Any], pool: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], str]:
+    """Select 3 non-overlapping distractors maximizing spatial separation on smartboard."""
+    candidates = [x for x in pool if x["id"] != target["id"]]
+    chosen: list[dict[str, Any]] = [target]
+
+    # Greedy max-min distance selection so 4 markers never pile on top of each other
+    remaining = list(candidates)
+    random.shuffle(remaining)
+    while len(chosen) < 4 and remaining:
+        best_item = max(
+            remaining,
+            key=lambda cand: min(_ang_dist(cand, c) for c in chosen),
+        )
+        chosen.append(best_item)
+        remaining.remove(best_item)
+
+    letters_shuffled = list(LETTERS[: len(chosen)])
+    random.shuffle(letters_shuffled)
+
+    markers: list[dict[str, Any]] = []
+    correct_letter = "A"
+    for item, letter in zip(chosen, letters_shuffled):
+        if item["id"] == target["id"]:
+            correct_letter = letter
+        markers.append(
+            {
+                "letter": letter,
+                "item_id": item["id"],
+                "name_uz": item["name_uz"],
+                "lng": item["lng"],
+                "lat": item["lat"],
+            }
+        )
+
+    markers.sort(key=lambda m: m["letter"])
+    return markers, correct_letter
+
+
+@dataclass
+class PlayerSession:
+    player_id: str
+    session_token: str
+    name: str
+    score: int = 0
+    streak: int = 0
+    correct_count: int = 0
+    connected: bool = True
+    kicked: bool = False
+    ws: WebSocket | None = None
+    # Per-round state keyed by question_index
+    answers: dict[int, dict[str, Any]] = field(default_factory=dict)
+
+
+@dataclass
+class QuizQuestion:
+    index: int
+    item: dict[str, Any]
+    markers: list[dict[str, Any]]
+    correct_letter: str
+
+
+class QuizRoom:
+    def __init__(
+        self,
+        pin: str,
+        host_token: str,
+        region: dict[str, Any],
+        subregion: dict[str, Any],
+        questions: list[QuizQuestion],
+        time_limit: int,
+    ) -> None:
+        self.pin = pin
+        self.host_token = host_token
+        self.region = region
+        self.subregion = subregion
+        self.questions = questions
+        self.time_limit = time_limit
+
+        self.phase: str = "lobby"  # lobby | question | reveal | leaderboard | podium
+        self.locked: bool = False
+        self.current_index: int = -1
+        self.question_started_at: float = 0.0
+        self.timer_task: asyncio.Task[Any] | None = None
+
+        self.host_ws: WebSocket | None = None
+        self.players: dict[str, PlayerSession] = {}  # keyed by session_token
+        self.created_at: float = time.monotonic()
+
+    @property
+    def active_players(self) -> list[PlayerSession]:
+        return [p for p in self.players.values() if not p.kicked]
+
+    def current_question(self) -> QuizQuestion | None:
+        if 0 <= self.current_index < len(self.questions):
+            return self.questions[self.current_index]
+        return None
+
+    def ranking(self) -> list[dict[str, Any]]:
+        ordered = sorted(
+            self.active_players,
+            key=lambda p: (-p.score, -p.correct_count, p.name.lower()),
+        )
+        return [
+            {
+                "rank": idx + 1,
+                "player_id": p.player_id,
+                "name": p.name,
+                "score": p.score,
+                "streak": p.streak,
+                "correct_count": p.correct_count,
+                "connected": p.connected,
+            }
+            for idx, p in enumerate(ordered)
+        ]
+
+    def _lobby_payload(self) -> dict[str, Any]:
+        return {
+            "type": "state",
+            "phase": "lobby",
+            "pin": self.pin,
+            "locked": self.locked,
+            "region": {
+                "id": self.region["id"],
+                "name_uz": self.region["name_uz"],
+                "geojson_url": self.region["geojson_url"],
+            },
+            "subregion": self.subregion,
+            "question_count": len(self.questions),
+            "time_limit": self.time_limit,
+            "players": [
+                {
+                    "player_id": p.player_id,
+                    "name": p.name,
+                    "connected": p.connected,
+                }
+                for p in self.active_players
+            ],
+        }
+
+    def _question_payload_host(self) -> dict[str, Any]:
+        q = self.current_question()
+        assert q is not None
+        elapsed = time.monotonic() - self.question_started_at
+        remaining = max(0, math.ceil(self.time_limit - elapsed))
+        answered_count = sum(
+            1 for p in self.active_players if q.index in p.answers
+        )
+        return {
+            "type": "state",
+            "phase": "question",
+            "pin": self.pin,
+            "question_index": q.index,
+            "total_questions": len(self.questions),
+            "time_limit": self.time_limit,
+            "remaining_seconds": remaining,
+            "answered_count": answered_count,
+            "total_players": len(self.active_players),
+            "question": {
+                "id": q.item["id"],
+                "name_uz": q.item["name_uz"],
+                "capital_uz": q.item.get("capital_uz", ""),
+                "hint_uz": q.item.get("hint_uz", ""),
+                "bbox": q.item.get("bbox"),
+            },
+            "markers": [
+                {"letter": m["letter"], "lng": m["lng"], "lat": m["lat"]}
+                for m in q.markers
+            ],
+        }
+
+    def _question_payload_player(self, player: PlayerSession) -> dict[str, Any]:
+        """Anti-cheat payload: NEVER includes correct_letter, coordinates, or target answer."""
+        q = self.current_question()
+        assert q is not None
+        elapsed = time.monotonic() - self.question_started_at
+        remaining = max(0, math.ceil(self.time_limit - elapsed))
+        ans = player.answers.get(q.index)
+        return {
+            "type": "state",
+            "phase": "question",
+            "pin": self.pin,
+            "question_index": q.index,
+            "total_questions": len(self.questions),
+            "time_limit": self.time_limit,
+            "remaining_seconds": remaining,
+            "options": [m["letter"] for m in q.markers],
+            "submitted_choice": ans["choice"] if ans else None,
+            "score": player.score,
+            "streak": player.streak,
+        }
+
+    def _reveal_payload_host(self) -> dict[str, Any]:
+        q = self.current_question()
+        assert q is not None
+        counts = {m["letter"]: 0 for m in q.markers}
+        for p in self.active_players:
+            ans = p.answers.get(q.index)
+            if ans and ans["choice"] in counts:
+                counts[ans["choice"]] += 1
+
+        return {
+            "type": "state",
+            "phase": "reveal",
+            "pin": self.pin,
+            "question_index": q.index,
+            "total_questions": len(self.questions),
+            "correct_letter": q.correct_letter,
+            "correct_item_id": q.item["id"],
+            "correct_name_uz": q.item["name_uz"],
+            "capital_uz": q.item.get("capital_uz", ""),
+            "distribution": counts,
+            "markers": q.markers,
+            "total_players": len(self.active_players),
+        }
+
+    def _reveal_payload_player(self, player: PlayerSession) -> dict[str, Any]:
+        q = self.current_question()
+        assert q is not None
+        ans = player.answers.get(q.index)
+        rank_map = {r["player_id"]: r["rank"] for r in self.ranking()}
+        return {
+            "type": "state",
+            "phase": "reveal",
+            "pin": self.pin,
+            "question_index": q.index,
+            "total_questions": len(self.questions),
+            "correct_letter": q.correct_letter,
+            "correct_name_uz": q.item["name_uz"],
+            "your_choice": ans["choice"] if ans else None,
+            "is_correct": ans["is_correct"] if ans else False,
+            "gained": ans["gained"] if ans else 0,
+            "score": player.score,
+            "streak": player.streak,
+            "rank": rank_map.get(player.player_id, 1),
+            "total_players": len(self.active_players),
+        }
+
+    def _leaderboard_or_podium_payload(self, is_podium: bool) -> dict[str, Any]:
+        ranks = self.ranking()
+        return {
+            "type": "state",
+            "phase": "podium" if is_podium else "leaderboard",
+            "pin": self.pin,
+            "question_index": self.current_index,
+            "total_questions": len(self.questions),
+            "leaderboard": ranks[:10],
+            "total_players": len(self.active_players),
+        }
+
+    def _player_personal_rank_payload(self, player: PlayerSession, is_podium: bool) -> dict[str, Any]:
+        ranks = self.ranking()
+        my_rank = next((r["rank"] for r in ranks if r["player_id"] == player.player_id), 1)
+        return {
+            "type": "state",
+            "phase": "podium" if is_podium else "leaderboard",
+            "pin": self.pin,
+            "question_index": self.current_index,
+            "total_questions": len(self.questions),
+            "score": player.score,
+            "streak": player.streak,
+            "correct_count": player.correct_count,
+            "rank": my_rank,
+            "total_players": len(self.active_players),
+            "top3": ranks[:3],
+        }
+
+    async def _send_safe(self, ws: WebSocket | None, payload: dict[str, Any]) -> None:
+        if ws is None:
+            return
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            pass
+
+    async def send_state_to_host(self) -> None:
+        if self.phase == "lobby":
+            await self._send_safe(self.host_ws, self._lobby_payload())
+        elif self.phase == "question":
+            await self._send_safe(self.host_ws, self._question_payload_host())
+        elif self.phase == "reveal":
+            await self._send_safe(self.host_ws, self._reveal_payload_host())
+        elif self.phase == "leaderboard":
+            await self._send_safe(self.host_ws, self._leaderboard_or_podium_payload(False))
+        elif self.phase == "podium":
+            await self._send_safe(self.host_ws, self._leaderboard_or_podium_payload(True))
+
+    async def send_state_to_player(self, player: PlayerSession) -> None:
+        if player.kicked:
+            await self._send_safe(player.ws, {"type": "kicked"})
+            return
+        if self.phase == "lobby":
+            await self._send_safe(player.ws, {
+                "type": "state",
+                "phase": "lobby",
+                "pin": self.pin,
+                "player_id": player.player_id,
+                "name": player.name,
+                "region_name_uz": self.region["name_uz"],
+                "score": player.score,
+            })
+        elif self.phase == "question":
+            await self._send_safe(player.ws, self._question_payload_player(player))
+        elif self.phase == "reveal":
+            await self._send_safe(player.ws, self._reveal_payload_player(player))
+        elif self.phase == "leaderboard":
+            await self._send_safe(player.ws, self._player_personal_rank_payload(player, False))
+        elif self.phase == "podium":
+            await self._send_safe(player.ws, self._player_personal_rank_payload(player, True))
+
+    async def broadcast_all(self) -> None:
+        await self.send_state_to_host()
+        for p in self.active_players:
+            await self.send_state_to_player(p)
+
+    def _cancel_timer(self) -> None:
+        if self.timer_task and not self.timer_task.done():
+            self.timer_task.cancel()
+        self.timer_task = None
+
+    async def start_question(self, index: int) -> None:
+        self._cancel_timer()
+        self.current_index = index
+        self.phase = "question"
+        self.question_started_at = time.monotonic()
+        await self.broadcast_all()
+        self.timer_task = asyncio.create_task(self._question_countdown_loop(index))
+
+    async def _question_countdown_loop(self, q_idx: int) -> None:
+        try:
+            await asyncio.sleep(self.time_limit)
+            if self.phase == "question" and self.current_index == q_idx:
+                await self.reveal_current()
+        except asyncio.CancelledError:
+            return
+
+    async def reveal_current(self) -> None:
+        self._cancel_timer()
+        if self.phase != "question":
+            return
+        q = self.current_question()
+        if q is not None:
+            # Reset streak for anyone who did not answer in time
+            for p in self.active_players:
+                if q.index not in p.answers:
+                    p.streak = 0
+        self.phase = "reveal"
+        await self.broadcast_all()
+
+    async def submit_answer(self, player: PlayerSession, choice: str) -> None:
+        if self.phase != "question" or player.kicked:
+            return
+        q = self.current_question()
+        if q is None or q.index in player.answers:
+            return
+        valid_letters = {m["letter"] for m in q.markers}
+        if choice not in valid_letters:
+            return
+
+        elapsed = time.monotonic() - self.question_started_at
+        remaining = max(0.0, self.time_limit - elapsed)
+        is_correct = choice == q.correct_letter
+
+        if is_correct:
+            speed_score = round(500 + 500 * min(1.0, remaining / max(1, self.time_limit)))
+            player.streak += 1
+            streak_bonus = min(300, (player.streak - 1) * 100)
+            gained = speed_score + streak_bonus
+            player.score += gained
+            player.correct_count += 1
+        else:
+            player.streak = 0
+            gained = 0
+
+        player.answers[q.index] = {
+            "choice": choice,
+            "is_correct": is_correct,
+            "gained": gained,
+        }
+
+        await self.send_state_to_player(player)
+
+        # Check if all connected active players have answered -> reveal immediately
+        connected_active = [p for p in self.active_players if p.connected]
+        if connected_active and all(q.index in p.answers for p in connected_active):
+            await self.reveal_current()
+        else:
+            await self.send_state_to_host()
+
+    async def next_step(self) -> None:
+        if self.phase == "lobby":
+            await self.start_question(0)
+        elif self.phase == "question":
+            await self.reveal_current()
+        elif self.phase == "reveal":
+            if self.current_index + 1 >= len(self.questions):
+                self.phase = "podium"
+            else:
+                self.phase = "leaderboard"
+            await self.broadcast_all()
+        elif self.phase == "leaderboard":
+            next_idx = self.current_index + 1
+            if next_idx < len(self.questions):
+                await self.start_question(next_idx)
+            else:
+                self.phase = "podium"
+                await self.broadcast_all()
+
+    async def kick_player(self, player_id: str) -> None:
+        for p in self.players.values():
+            if p.player_id == player_id:
+                p.kicked = True
+                p.connected = False
+                await self._send_safe(p.ws, {"type": "kicked"})
+                if p.ws:
+                    try:
+                        await p.ws.close(code=4003)
+                    except Exception:
+                        pass
+                p.ws = None
+                break
+        await self.send_state_to_host()
+
+    async def toggle_lock(self) -> None:
+        self.locked = not self.locked
+        await self.send_state_to_host()
+
+    def export_csv(self) -> str:
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        total_q = len(self.questions)
+        writer.writerow(["O'rin", "Ism", "Umumiy ball", "To'g'ri javoblar", "Jami savollar", "Aniqlik (%)"])
+        for row in self.ranking():
+            acc = round((row["correct_count"] / total_q) * 100, 1) if total_q else 0.0
+            writer.writerow([
+                row["rank"],
+                row["name"],
+                row["score"],
+                row["correct_count"],
+                total_q,
+                acc,
+            ])
+        return "\ufeff" + buf.getvalue()
+
+
+class QuizRoomManager:
+    def __init__(self) -> None:
+        self.rooms: dict[str, QuizRoom] = {}
+        self._catalog: dict[str, Any] | None = None
+
+    def get_catalog(self) -> dict[str, Any]:
+        if self._catalog is None:
+            self._catalog = load_quiz_catalog()
+        return self._catalog
+
+    def _prune_old_rooms(self) -> None:
+        cutoff = time.monotonic() - 6 * 3600
+        stale = [pin for pin, r in self.rooms.items() if r.created_at < cutoff]
+        for pin in stale:
+            self.rooms[pin]._cancel_timer()
+            del self.rooms[pin]
+
+    def create_room(
+        self,
+        region_id: str,
+        subregion_id: str = "all",
+        question_count: int = 10,
+        time_limit: int = 20,
+    ) -> QuizRoom:
+        self._prune_old_rooms()
+        catalog = self.get_catalog()
+        region = next((r for r in catalog["regions"] if r["id"] == region_id), None)
+        if not region:
+            raise ValueError(f"Hudud topilmadi: {region_id}")
+
+        subregion = next(
+            (s for s in region.get("subregions", []) if s["id"] == subregion_id),
+            region.get("subregions", [{"id": "all", "name_uz": "Barchasi", "bbox": region["bbox"]}])[0],
+        )
+
+        # Build pool of items for this region + subregion
+        all_items = catalog["items"]
+        if region_id == "world":
+            pool = [it for it in all_items if it["region"] not in ("uzbekistan", "historical")]
+        elif subregion_id == "all":
+            pool = [it for it in all_items if it["region"] == region_id]
+        else:
+            pool = [
+                it
+                for it in all_items
+                if it["region"] == region_id and it["subregion"] == subregion_id
+            ]
+
+        if not pool:
+            raise ValueError("Tanlangan hududda savollar topilmadi.")
+
+        # Marker distractors pool uses the entire region so small sub-regions (e.g. Fergana with 3 regions) still have 4 markers
+        distractor_pool = (
+            [it for it in all_items if it["region"] not in ("uzbekistan", "historical")]
+            if region_id == "world"
+            else [it for it in all_items if it["region"] == region_id]
+        )
+
+        shuffled = list(pool)
+        random.shuffle(shuffled)
+        if question_count > 0:
+            shuffled = shuffled[: min(question_count, len(shuffled))]
+
+        questions: list[QuizQuestion] = []
+        for idx, item in enumerate(shuffled):
+            markers, correct_letter = build_question_markers(item, distractor_pool)
+            questions.append(
+                QuizQuestion(
+                    index=idx,
+                    item=item,
+                    markers=markers,
+                    correct_letter=correct_letter,
+                )
+            )
+
+        pin = "".join(str(random.randint(0, 9)) for _ in range(6))
+        while pin in self.rooms or pin.startswith("0"):
+            pin = "".join(str(random.randint(1, 9)) if i == 0 else str(random.randint(0, 9)) for i in range(6))
+
+        host_token = secrets.token_urlsafe(24)
+        room = QuizRoom(
+            pin=pin,
+            host_token=host_token,
+            region=region,
+            subregion=subregion,
+            questions=questions,
+            time_limit=time_limit,
+        )
+        self.rooms[pin] = room
+        return room
+
+    def get_room(self, pin: str) -> QuizRoom | None:
+        return self.rooms.get(pin.strip())
+
+
+quiz_manager = QuizRoomManager()

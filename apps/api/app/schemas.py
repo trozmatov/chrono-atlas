@@ -67,3 +67,18 @@ class TerritoryUpsertRequest(BaseModel):
     citation_short_code: str = "Admin GIS Override"
     citation_title: str = "Curated Historical Atlas Override"
     geometry: Dict[str, Any]
+
+
+class QuizRecordSubmitRequest(BaseModel):
+    region_id: str = Field(min_length=1, max_length=64)
+    subregion_id: str = Field(default="all", max_length=64)
+    score: int = Field(ge=0)
+    player_name: str = Field(min_length=1, max_length=120)
+    question_count: int = Field(ge=1, le=250)
+
+
+class QuizRoomCreateRequest(BaseModel):
+    region_id: str = Field(min_length=1, max_length=64)
+    subregion_id: str = Field(default="all", max_length=64)
+    question_count: int = Field(default=10, ge=0, le=250)  # 0 = all items
+    time_limit: int = Field(default=20, ge=5, le=60)

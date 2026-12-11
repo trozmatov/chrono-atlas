@@ -239,7 +239,27 @@ export function QuizMapCanvas({
       recenterMap();
     });
 
+    const containerEl = containerRef.current;
+    const ro = new ResizeObserver(() => {
+      const m = mapRef.current;
+      if (!m) return;
+      m.resize();
+      if (readyRef.current) {
+        const [minx, miny, maxx, maxy] = bboxRef.current;
+        const pad = compactRef.current ? 16 : 28;
+        m.fitBounds(
+          [
+            [minx, miny],
+            [maxx, maxy],
+          ],
+          { padding: pad, duration: 0, maxZoom: 8.5 }
+        );
+      }
+    });
+    ro.observe(containerEl);
+
     return () => {
+      ro.disconnect();
       htmlMarkersRef.current.forEach((m) => m.remove());
       htmlMarkersRef.current = [];
       readyRef.current = false;

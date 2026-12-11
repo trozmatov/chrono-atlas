@@ -4,8 +4,10 @@ import React, { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Crown,
   Download,
   Flame,
@@ -63,6 +65,24 @@ export function KahootHost({
   const [localTimer, setLocalTimer] = useState(20);
   const [wsStatus, setWsStatus] = useState<"connecting" | "open" | "closed">("connecting");
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(playUrl);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = playUrl;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 2000);
+  };
 
   const wsRef = useRef<WebSocket | null>(null);
   const soundRef = useRef(soundEnabled);
@@ -248,8 +268,31 @@ export function KahootHost({
               <QRCodeSVG value={playUrl} size={196} level="M" />
             </div>
 
-            <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 break-all font-mono">
-              {playUrl}
+            <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl p-1.5 pl-3">
+              <span className="text-xs text-slate-300 font-mono truncate flex-1 text-left">
+                {playUrl}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                className={`shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  copiedLink
+                    ? "bg-emerald-600 text-white"
+                    : "bg-indigo-600 hover:bg-indigo-500 text-white"
+                }`}
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Nusxalandi</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Nusxalash</span>
+                  </>
+                )}
+              </button>
             </div>
 
             <button

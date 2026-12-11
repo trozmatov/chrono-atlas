@@ -17,6 +17,7 @@ interface QuizMapCanvasProps {
   hoverable?: boolean;
   markers?: QuizMarker[];
   revealedLetter?: QuizOptionLetter | null;
+  compactMarkers?: boolean;
   onPickFeature?: (featureId: string, nameUz: string) => void;
 }
 
@@ -70,6 +71,7 @@ export function QuizMapCanvas({
   hoverable = true,
   markers = [],
   revealedLetter = null,
+  compactMarkers = false,
   onPickFeature,
 }: QuizMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -84,6 +86,9 @@ export function QuizMapCanvas({
   const bboxRef = useRef(bbox);
   bboxRef.current = bbox;
 
+  const compactRef = useRef(compactMarkers);
+  compactRef.current = compactMarkers;
+  const boundsPad = compactMarkers ? 16 : 28;
   // Build filtered FeatureCollection & small hit-circle Points
   const buildFilteredCollections = () => {
     if (!geojson) {
@@ -128,12 +133,13 @@ export function QuizMapCanvas({
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
     const [minx, miny, maxx, maxy] = bboxRef.current;
+    const pad = compactRef.current ? 16 : 28;
     map.fitBounds(
       [
         [minx, miny],
         [maxx, maxy],
       ],
-      { padding: 28, duration: 450, maxZoom: 8.5 }
+      { padding: pad, duration: 450, maxZoom: 8.5 }
     );
   };
 
@@ -147,7 +153,7 @@ export function QuizMapCanvas({
         [bbox[0], bbox[1]],
         [bbox[2], bbox[3]],
       ],
-      fitBoundsOptions: { padding: 28, maxZoom: 8.5 },
+      fitBoundsOptions: { padding: boundsPad, maxZoom: 8.5 },
       attributionControl: false,
       renderWorldCopies: false,
     });
@@ -294,27 +300,33 @@ export function QuizMapCanvas({
       const isWinner = isRevealed && mk.letter === revealedLetter;
       const isDimmed = isRevealed && mk.letter !== revealedLetter;
 
+      const pad = compactMarkers ? "4px 8px" : "6px 11px";
+      const fontSize = compactMarkers ? "13px" : "17px";
+      const symSize = compactMarkers ? "12px" : "15px";
+      const gap = compactMarkers ? "3px" : "5px";
+      const border = compactMarkers ? "2px solid #ffffff" : "3px solid #ffffff";
+
       const el = document.createElement("div");
       el.className = "pointer-events-none select-none transition-all duration-300";
       el.innerHTML = `
         <div style="
           display:flex;
           align-items:center;
-          gap:5px;
-          padding:6px 11px;
+          gap:${gap};
+          padding:${pad};
           border-radius:9999px;
           background:${isWinner ? "#16a34a" : st.hex};
           color:#ffffff;
           font-weight:900;
-          font-size:17px;
+          font-size:${fontSize};
           line-height:1;
-          border:3px solid #ffffff;
+          border:${border};
           box-shadow:0 6px 18px rgba(15,23,42,0.55);
           opacity:${isDimmed ? "0.28" : "1"};
           transform:scale(${isWinner ? "1.22" : isDimmed ? "0.86" : "1"});
         ">
           <span>${mk.letter}</span>
-          <span style="font-size:15px;">${st.symbol}</span>
+          <span style="font-size:${symSize};">${st.symbol}</span>
         </div>
       `;
       const marker = new maplibregl.Marker({ element: el, anchor: "center" })
@@ -322,7 +334,7 @@ export function QuizMapCanvas({
         .addTo(map);
       htmlMarkersRef.current.push(marker);
     }
-  }, [markers, revealedLetter]);
+  }, [markers, revealedLetter, compactMarkers]);
 
   return (
     <div className="relative w-full h-full">

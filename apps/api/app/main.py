@@ -374,6 +374,8 @@ async def quiz_websocket_endpoint(
                         await room.start_question(0)
                 elif action == "next_step":
                     await room.next_step()
+                elif action == "end_game":
+                    await room.end_game()
                 elif action == "toggle_lock":
                     await room.toggle_lock()
                 elif action == "kick_player":

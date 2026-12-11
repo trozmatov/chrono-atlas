@@ -129,9 +129,16 @@ def test_quiz_records_and_websocket_lifecycle() -> None:
 
                 q_p1 = ws_p1.receive_json()
                 q_p2 = ws_p2.receive_json()
-                # Anti-cheat verification: player NEVER receives correct_letter or target name during question
+                # Anti-cheat verification: player NEVER receives correct_letter, correct_item_id, question.id, or marker identity
                 assert "correct_letter" not in q_p1
-                assert "question" not in q_p1
+                assert "correct_item_id" not in q_p1
+                assert "id" not in q_p1["question"]
+                assert q_p1["question"]["name_uz"]
+                assert q_p1["region"]["geojson_url"]
+                assert q_p1["subregion"]["bbox"]
+                assert len(q_p1["markers"]) == 4
+                for m in q_p1["markers"]:
+                    assert set(m.keys()) == {"letter", "lng", "lat"}
                 assert q_p1["options"] == ["A", "B", "C", "D"]
 
                 room_obj = quiz_manager.get_room(pin)
@@ -155,10 +162,12 @@ def test_quiz_records_and_websocket_lifecycle() -> None:
                 assert rev_host["correct_letter"] == correct_letter
                 assert rev_p1["is_correct"] is True
                 assert rev_p1["gained"] >= 500
+                assert rev_p1["correct_item_id"] == room_obj.questions[0].item["id"]
+                assert len(rev_p1["markers"]) == 4
                 assert rev_p2["is_correct"] is False
                 assert rev_p2["gained"] == 0
 
-                # Host advances -> Leaderboard -> Question 2 -> Reveal -> Podium
+                # Host advances -> Leaderboard -> Question 2 -> Host ends game early via end_game!
                 ws_host.send_json({"action": "next_step"})
                 lb_host = ws_host.receive_json()
                 assert lb_host["phase"] == "leaderboard"
@@ -181,16 +190,16 @@ def test_quiz_records_and_websocket_lifecycle() -> None:
                     _ = ws_p1_re.receive_json()
                     _ = ws_p2.receive_json()
 
-                    # End Q2 early -> Reveal -> Podium
-                    ws_host.send_json({"action": "next_step"})
-                    _ = ws_host.receive_json()
-                    _ = ws_p1_re.receive_json()
-                    _ = ws_p2.receive_json()
-
-                    ws_host.send_json({"action": "next_step"})
+                    # Teacher ends match early mid-question -> Podium immediately for Host & Players
+                    ws_host.send_json({"action": "end_game"})
                     podium_host = ws_host.receive_json()
+                    podium_p1 = ws_p1_re.receive_json()
+                    podium_p2 = ws_p2.receive_json()
                     assert podium_host["phase"] == "podium"
                     assert podium_host["leaderboard"][0]["name"] == "Jasur"
+                    assert podium_p1["phase"] == "podium"
+                    assert podium_p1["score"] == rev_p1["score"]
+                    assert podium_p2["phase"] == "podium"
 
     # 6. CSV Export check
     csv_res = client.get(f"/api/quiz/rooms/{pin}/export.csv?token={host_token}")

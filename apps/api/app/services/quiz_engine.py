@@ -203,7 +203,7 @@ class QuizRoom:
         }
 
     def _question_payload_player(self, player: PlayerSession) -> dict[str, Any]:
-        """Anti-cheat payload: NEVER includes correct_letter, coordinates, or target answer."""
+        """Anti-cheat payload: NEVER includes correct_letter, coordinates answer key, question.id, or marker item_id/name_uz."""
         q = self.current_question()
         assert q is not None
         elapsed = time.monotonic() - self.question_started_at
@@ -213,10 +213,26 @@ class QuizRoom:
             "type": "state",
             "phase": "question",
             "pin": self.pin,
+            "region": {
+                "id": self.region["id"],
+                "name_uz": self.region["name_uz"],
+                "geojson_url": self.region["geojson_url"],
+            },
+            "subregion": self.subregion,
             "question_index": q.index,
             "total_questions": len(self.questions),
             "time_limit": self.time_limit,
             "remaining_seconds": remaining,
+            "question": {
+                "name_uz": q.item["name_uz"],
+                "capital_uz": q.item.get("capital_uz", ""),
+                "hint_uz": q.item.get("hint_uz", ""),
+                "bbox": q.item.get("bbox"),
+            },
+            "markers": [
+                {"letter": m["letter"], "lng": m["lng"], "lat": m["lat"]}
+                for m in q.markers
+            ],
             "options": [m["letter"] for m in q.markers],
             "submitted_choice": ans["choice"] if ans else None,
             "score": player.score,
@@ -256,10 +272,23 @@ class QuizRoom:
             "type": "state",
             "phase": "reveal",
             "pin": self.pin,
+            "region": {
+                "id": self.region["id"],
+                "name_uz": self.region["name_uz"],
+                "geojson_url": self.region["geojson_url"],
+            },
+            "subregion": self.subregion,
             "question_index": q.index,
             "total_questions": len(self.questions),
             "correct_letter": q.correct_letter,
+            "correct_item_id": q.item["id"],
             "correct_name_uz": q.item["name_uz"],
+            "capital_uz": q.item.get("capital_uz", ""),
+            "bbox": q.item.get("bbox"),
+            "markers": [
+                {"letter": m["letter"], "lng": m["lng"], "lat": m["lat"]}
+                for m in q.markers
+            ],
             "your_choice": ans["choice"] if ans else None,
             "is_correct": ans["is_correct"] if ans else False,
             "gained": ans["gained"] if ans else 0,
@@ -330,6 +359,12 @@ class QuizRoom:
                 "player_id": player.player_id,
                 "name": player.name,
                 "region_name_uz": self.region["name_uz"],
+                "region": {
+                    "id": self.region["id"],
+                    "name_uz": self.region["name_uz"],
+                    "geojson_url": self.region["geojson_url"],
+                },
+                "subregion": self.subregion,
                 "score": player.score,
             })
         elif self.phase == "question":
@@ -438,6 +473,11 @@ class QuizRoom:
             else:
                 self.phase = "podium"
                 await self.broadcast_all()
+
+    async def end_game(self) -> None:
+        self._cancel_timer()
+        self.phase = "podium"
+        await self.broadcast_all()
 
     async def kick_player(self, player_id: str) -> None:
         for p in self.players.values():

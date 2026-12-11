@@ -62,6 +62,7 @@ export function KahootHost({
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [localTimer, setLocalTimer] = useState(20);
   const [wsStatus, setWsStatus] = useState<"connecting" | "open" | "closed">("connecting");
+  const [confirmEndOpen, setConfirmEndOpen] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const soundRef = useRef(soundEnabled);
@@ -139,6 +140,47 @@ export function KahootHost({
   };
 
   const activeBbox = state.question?.bbox || subregion.bbox;
+
+  const renderConfirmEndModal = () =>
+    confirmEndOpen ? (
+      <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-6">
+        <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4 text-center shadow-2xl">
+          <h3 className="text-lg font-bold text-white">O&apos;yinni yakunlaysizmi?</h3>
+          <p className="text-xs text-slate-400">
+            Joriy ballar saqlanadi va barcha o&apos;quvchilarga yakuniy podium ko&apos;rsatiladi.
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setConfirmEndOpen(false)}
+              className="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-slate-200"
+            >
+              Davom etish
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmEndOpen(false);
+                sendAction("end_game");
+              }}
+              className="py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-sm font-bold text-white"
+            >
+              Ha, yakunlash
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmEndOpen(false);
+              onBackToLobby();
+            }}
+            className="text-xs text-slate-400 hover:text-slate-200 underline pt-1"
+          >
+            Natijasiz bosh sahifaga chiqish
+          </button>
+        </div>
+      </div>
+    ) : null;
 
   // ---------------- LOBBY PHASE ----------------
   if (state.phase === "lobby") {
@@ -403,14 +445,24 @@ export function KahootHost({
           <div className="font-bold text-lg">
             Reyting jadvali • Savol {(state.question_index ?? 0) + 1} / {state.total_questions}
           </div>
-          <button
-            type="button"
-            onClick={() => sendAction("next_step")}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm"
-          >
-            <span>{isLast ? "Podiumni ko'rish" : "Keyingi savol"}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => sendAction("next_step")}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm"
+            >
+              <span>{isLast ? "Podiumni ko'rish" : "Keyingi savol"}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmEndOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-red-950/70 hover:bg-red-900 border border-red-700/60 text-sm font-bold text-red-200"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">Yakunlash</span>
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 max-w-3xl w-full mx-auto p-6 space-y-3">
@@ -443,6 +495,7 @@ export function KahootHost({
             </div>
           ))}
         </main>
+        {renderConfirmEndModal()}
       </div>
     );
   }
@@ -550,6 +603,15 @@ export function KahootHost({
           >
             {soundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5 text-slate-500" />}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setConfirmEndOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-red-950/70 hover:bg-red-900 border border-red-700/60 text-xs font-bold text-red-200 shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+            <span className="hidden sm:inline">Yakunlash</span>
+          </button>
         </div>
       </header>
 
@@ -608,6 +670,7 @@ export function KahootHost({
           </div>
         )}
       </div>
+      {renderConfirmEndModal()}
     </div>
   );
 }

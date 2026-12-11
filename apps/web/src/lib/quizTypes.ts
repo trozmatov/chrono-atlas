@@ -106,14 +106,26 @@ export interface KahootPlayerState {
   player_id?: string;
   name?: string;
   region_name_uz?: string;
+  region?: { id: string; name_uz: string; geojson_url: string };
+  subregion?: QuizSubregionDef;
   question_index?: number;
   total_questions?: number;
   time_limit?: number;
   remaining_seconds?: number;
+  question?: {
+    name_uz: string;
+    capital_uz: string;
+    hint_uz: string;
+    bbox?: [number, number, number, number];
+  };
+  markers?: QuizMarker[];
   options?: QuizOptionLetter[];
   submitted_choice?: QuizOptionLetter | null;
   correct_letter?: QuizOptionLetter;
+  correct_item_id?: string;
   correct_name_uz?: string;
+  capital_uz?: string;
+  bbox?: [number, number, number, number];
   your_choice?: QuizOptionLetter | null;
   is_correct?: boolean;
   gained?: number;

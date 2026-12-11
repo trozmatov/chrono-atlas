@@ -18,6 +18,7 @@ import {
   type KahootPlayerState,
   type QuizOptionLetter,
 } from "@/lib/quizTypes";
+import { QuizMapCanvas } from "@/components/quiz/QuizMapCanvas";
 
 const STORAGE_KEY = "chronoatlas_play_session";
 
@@ -40,8 +41,10 @@ function StudentPlayInner() {
   const [connectedSession, setConnectedSession] = useState<StoredPlaySession | null>(null);
   const [playerState, setPlayerState] = useState<KahootPlayerState | null>(null);
   const [localTimer, setLocalTimer] = useState(20);
+  const [geojson, setGeojson] = useState<GeoJSON.FeatureCollection | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const geojsonCacheRef = useRef<Record<string, GeoJSON.FeatureCollection>>({});
 
   const connectWebSocket = (pin: string, name: string, existingToken = "") => {
     if (wsRef.current) {
@@ -151,6 +154,34 @@ function StudentPlayInner() {
     }, 1000);
     return () => window.clearInterval(id);
   }, [playerState?.phase, playerState?.question_index]);
+
+  // Preload region GeoJSON while in lobby / question so map renders immediately on mobile
+  const activeGeojsonUrl = playerState?.region?.geojson_url;
+  useEffect(() => {
+    if (!activeGeojsonUrl) return;
+    const cached = geojsonCacheRef.current[activeGeojsonUrl];
+    if (cached) {
+      setGeojson(cached);
+      return;
+    }
+    let cancelled = false;
+    fetch(activeGeojsonUrl)
+      .then((res) => {
+        if (!res.ok) throw new Error("geojson");
+        return res.json() as Promise<GeoJSON.FeatureCollection>;
+      })
+      .then((data) => {
+        if (cancelled) return;
+        geojsonCacheRef.current[activeGeojsonUrl] = data;
+        setGeojson(data);
+      })
+      .catch(() => {
+        // ignore transient network failure
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGeojsonUrl]);
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -289,92 +320,185 @@ function StudentPlayInner() {
     );
   }
 
-  // ---------------- QUESTION PHASE (4 HUGE SHAPE+COLOR BUTTONS) ----------------
-  if (playerState.phase === "question") {
+  // ---------------- QUESTION & REVEAL PHASES (INTERACTIVE MAP + 4 BUTTONS) ----------------
+  if (playerState.phase === "question" || playerState.phase === "reveal") {
+    const isReveal = playerState.phase === "reveal";
+    const isCorrect = Boolean(playerState.is_correct);
     const submitted = playerState.submitted_choice;
     const options = playerState.options || ["A", "B", "C", "D"];
+    const regionId = playerState.region?.id || "world";
+    const subregionId = playerState.subregion?.id || "all";
+    const activeBbox: [number, number, number, number] =
+      (regionId === "historical"
+        ? isReveal
+          ? playerState.bbox
+          : playerState.question?.bbox
+        : undefined) ||
+      playerState.subregion?.bbox || [-180, -60, 180, 75];
+    const correctStyle = playerState.correct_letter
+      ? OPTION_STYLE[playerState.correct_letter]
+      : null;
 
     return (
-      <div className="h-screen w-screen bg-slate-950 text-white flex flex-col p-4 gap-4">
-        <header className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl px-4 py-3 shrink-0">
-          <div>
-            <div className="text-xs text-slate-400 font-semibold">{connectedSession.name}</div>
-            <div className="text-sm font-black text-indigo-300">
-              Savol {(playerState.question_index ?? 0) + 1} / {playerState.total_questions}
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-sm font-black text-white">{playerState.score ?? 0} ball</span>
-            <div
-              className={`flex items-center gap-1 px-3 py-1 rounded-xl font-black text-base ${
-                localTimer <= 5 ? "bg-red-600 text-white animate-pulse" : "bg-slate-800 text-amber-300"
-              }`}
-            >
-              <Clock className="w-4 h-4" />
-              <span>{localTimer}s</span>
-            </div>
-          </div>
-        </header>
-
-        {submitted ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-center bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
-            <Loader2 className="w-14 h-14 text-indigo-400 animate-spin" />
-            <div className="text-2xl font-black">Javob yuborildi ({submitted})!</div>
-            <p className="text-sm text-slate-400">
-              Qolgan o&apos;quvchilar javob berishini kuting...
-            </p>
-          </div>
-        ) : (
-          <div className="flex-1 grid grid-cols-2 gap-3.5 min-h-0">
-            {options.map((letter) => {
-              const st = OPTION_STYLE[letter];
-              return (
-                <button
-                  key={letter}
-                  type="button"
-                  onClick={() => submitChoice(letter)}
-                  className={`${st.bg} ${st.hover} border-b-8 ${st.border} active:translate-y-1 rounded-3xl flex flex-col items-center justify-center gap-2 text-white shadow-2xl transition`}
+      <div className="h-[100dvh] w-screen bg-slate-950 text-white flex flex-col overflow-hidden">
+        {/* Top Prompt / Result Banner */}
+        {!isReveal ? (
+          <header className="shrink-0 bg-slate-900 border-b border-slate-800 px-3.5 py-2.5 space-y-2 z-20">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="px-2.5 py-0.5 rounded-lg bg-slate-950 border border-slate-700 font-bold text-indigo-300 shrink-0">
+                  Savol {(playerState.question_index ?? 0) + 1}/{playerState.total_questions}
+                </span>
+                <span className="text-slate-300 font-semibold truncate">{connectedSession.name}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="font-black text-white">{playerState.score ?? 0} ball</span>
+                <div
+                  className={`flex items-center gap-1 px-2.5 py-0.5 rounded-lg font-black text-sm ${
+                    localTimer <= 5
+                      ? "bg-red-600 text-white animate-pulse"
+                      : "bg-slate-950 border border-slate-700 text-amber-300"
+                  }`}
                 >
-                  <span className="text-5xl sm:text-6xl leading-none">{st.symbol}</span>
-                  <span className="text-2xl font-black">{letter}</span>
-                </button>
-              );
-            })}
-          </div>
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>{localTimer}s</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-950 border border-indigo-500/40 rounded-xl px-3 py-1.5 text-center">
+              <div className="text-[10px] uppercase tracking-widest text-indigo-300 font-bold">
+                Xaritadan toping
+              </div>
+              <div className="text-lg sm:text-xl font-black text-white leading-tight">
+                {playerState.question?.name_uz}
+              </div>
+              {regionId === "uzbekistan" && playerState.question?.capital_uz && (
+                <div className="text-[11px] text-amber-300 font-medium">
+                  Markazi: {playerState.question.capital_uz}
+                </div>
+              )}
+            </div>
+          </header>
+        ) : (
+          <header
+            className={`shrink-0 border-b px-3.5 py-2.5 z-20 ${
+              isCorrect
+                ? "bg-emerald-950 border-emerald-700/70"
+                : "bg-red-950 border-red-700/70"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                {isCorrect ? (
+                  <CheckCircle2 className="w-7 h-7 text-emerald-400 shrink-0" />
+                ) : (
+                  <XCircle className="w-7 h-7 text-red-400 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <div className="text-base sm:text-lg font-black leading-tight truncate">
+                    {isCorrect ? `To'g'ri! +${playerState.gained ?? 0} ball` : "Xato / Vaqt tugadi"}
+                  </div>
+                  <div className="text-xs text-slate-200 flex items-center gap-1.5 flex-wrap">
+                    <span>To&apos;g&apos;ri javob:</span>
+                    {playerState.correct_letter && correctStyle && (
+                      <span
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-black text-white"
+                        style={{ backgroundColor: correctStyle.hex }}
+                      >
+                        {playerState.correct_letter} {correctStyle.symbol}
+                      </span>
+                    )}
+                    <strong>{playerState.correct_name_uz}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="text-right shrink-0">
+                <div className="text-sm font-black text-indigo-200">
+                  {playerState.score ?? 0} ball
+                </div>
+                <div className="flex items-center justify-end gap-1.5 text-[11px] font-bold text-slate-300">
+                  <span>
+                    {playerState.rank ?? 1}/{playerState.total_players ?? 1}-o&apos;rin
+                  </span>
+                  {(playerState.streak ?? 0) >= 2 && (
+                    <span className="inline-flex items-center gap-0.5 text-orange-300">
+                      <Flame className="w-3 h-3" /> {playerState.streak}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </header>
         )}
+
+        {/* Middle Interactive Map */}
+        <div className="flex-1 relative min-h-0">
+          <QuizMapCanvas
+            instanceId="student-play-map"
+            geojson={geojson}
+            regionFilterId={regionId}
+            subregionFilterId={subregionId}
+            bbox={activeBbox}
+            correctId={isReveal ? playerState.correct_item_id || null : null}
+            hoverable={false}
+            compactMarkers={true}
+            markers={playerState.markers || []}
+            revealedLetter={isReveal ? playerState.correct_letter || null : null}
+          />
+          {!geojson && (
+            <div className="absolute inset-0 flex items-center justify-center bg-slate-950/50 pointer-events-none">
+              <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/95 border border-slate-700 text-xs font-semibold text-slate-200">
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                <span>Xarita yuklanmoqda...</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Bottom 2x2 Thumb Buttons or Status Strip */}
+        <div className="shrink-0 bg-slate-900 border-t border-slate-800 p-2.5 sm:p-3 z-20">
+          {!isReveal ? (
+            submitted ? (
+              <div className="flex items-center justify-center gap-2.5 py-3 px-4 rounded-2xl bg-slate-950 border border-slate-800 text-center">
+                <Loader2 className="w-5 h-5 text-indigo-400 animate-spin shrink-0" />
+                <div className="text-sm font-bold text-white">
+                  Javob yuborildi ({submitted}) — qolganlar kutilmoqda...
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5">
+                {options.map((letter) => {
+                  const st = OPTION_STYLE[letter];
+                  return (
+                    <button
+                      key={letter}
+                      type="button"
+                      onClick={() => submitChoice(letter)}
+                      className={`${st.bg} ${st.hover} border-b-4 ${st.border} active:translate-y-0.5 rounded-2xl py-3 sm:py-4 flex items-center justify-center gap-2.5 text-white shadow-lg transition`}
+                    >
+                      <span className="text-2xl sm:text-3xl leading-none">{st.symbol}</span>
+                      <span className="text-xl sm:text-2xl font-black">{letter}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <div className="text-center text-xs font-semibold text-slate-300 py-1.5">
+              Katta ekranga qarang — keyingi bosqichni kuting...
+            </div>
+          )}
+        </div>
       </div>
     );
   }
 
-  // ---------------- REVEAL / LEADERBOARD FEEDBACK ----------------
-  if (playerState.phase === "reveal" || playerState.phase === "leaderboard") {
-    const isCorrect = Boolean(playerState.is_correct);
+  // ---------------- LEADERBOARD PHASE ----------------
+  if (playerState.phase === "leaderboard") {
     return (
-      <div
-        className={`min-h-screen flex flex-col items-center justify-center p-6 text-center space-y-5 ${
-          playerState.phase === "reveal"
-            ? isCorrect
-              ? "bg-emerald-950 text-white"
-              : "bg-red-950 text-white"
-            : "bg-slate-950 text-white"
-        }`}
-      >
-        {playerState.phase === "reveal" && (
-          <>
-            {isCorrect ? (
-              <CheckCircle2 className="w-20 h-20 text-emerald-400" />
-            ) : (
-              <XCircle className="w-20 h-20 text-red-400" />
-            )}
-            <h1 className="text-3xl font-black">
-              {isCorrect ? `To'g'ri! +${playerState.gained ?? 0} ball` : "Xato / Vaqt tugadi"}
-            </h1>
-            <p className="text-sm opacity-85">
-              To&apos;g&apos;ri javob: <strong>{playerState.correct_letter}</strong> ({playerState.correct_name_uz})
-            </p>
-          </>
-        )}
-
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center space-y-5">
         <div className="w-full max-w-xs bg-slate-900/90 border border-slate-700 rounded-3xl p-5 space-y-3">
           <div className="text-sm text-slate-400">{connectedSession.name}</div>
           <div className="text-4xl font-black text-indigo-300">{playerState.score ?? 0} ball</div>
@@ -390,7 +514,7 @@ function StudentPlayInner() {
           </div>
         </div>
 
-        <p className="text-xs opacity-70">Katta ekranga qarang — keyingi bosqichni kuting...</p>
+        <p className="text-xs opacity-70">Katta ekranga qarang — keyingi savolni kuting...</p>
       </div>
     );
   }

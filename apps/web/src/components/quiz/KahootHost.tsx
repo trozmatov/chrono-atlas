@@ -451,38 +451,71 @@ export function KahootHost({
   const isReveal = state.phase === "reveal";
   const dist = state.distribution || {};
   const maxVotes = Math.max(1, ...LETTERS.map((l) => dist[l] || 0));
+  const correctStyle = state.correct_letter ? OPTION_STYLE[state.correct_letter] : null;
+  const activeCapital = isReveal ? state.capital_uz : state.question?.capital_uz;
 
   return (
     <div className="h-screen w-screen bg-slate-950 text-white flex flex-col overflow-hidden">
-      {/* Top Question Banner */}
-      <header className="h-20 shrink-0 bg-slate-900 border-b border-slate-800 px-6 flex items-center justify-between gap-4 z-20">
-        <div className="flex items-center gap-4">
-          <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-slate-200">
+      {/* Top Question Banner (Centered) */}
+      <header className="min-h-[88px] py-2.5 shrink-0 bg-slate-900 border-b border-slate-800 px-5 grid grid-cols-[1fr_auto_1fr] items-center gap-4 z-20">
+        {/* Left: Question counter & region */}
+        <div className="flex items-center gap-3 justify-self-start">
+          <div className="px-3.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-slate-200 shrink-0">
             Savol {(state.question_index ?? 0) + 1} / {state.total_questions}
           </div>
-          <div>
-            <div className="text-xs text-slate-400 uppercase tracking-wider font-semibold">
-              {isReveal ? "To'g'ri javob:" : "Xaritadan toping:"}
+          <div className="hidden xl:block text-left">
+            <div className="text-xs font-bold text-slate-200 leading-tight">{region.name_uz}</div>
+            <div className="text-[11px] text-slate-400 leading-tight">{subregion.name_uz}</div>
+          </div>
+        </div>
+
+        {/* Center: Prominent Target Prompt Card */}
+        <div className="justify-self-center text-center">
+          <div
+            className={`rounded-2xl px-7 py-2 shadow-xl border-2 transition-colors ${
+              isReveal
+                ? "bg-emerald-950/90 border-emerald-400/60"
+                : "bg-slate-950 border-indigo-500/50"
+            }`}
+          >
+            <div
+              className={`text-[11px] uppercase tracking-[0.18em] font-bold ${
+                isReveal ? "text-emerald-300" : "text-indigo-300"
+              }`}
+            >
+              {isReveal ? "To'g'ri javob" : "Xaritadan toping"}
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-white leading-none">
-              {isReveal ? state.correct_name_uz : state.question?.name_uz}
+
+            <div className="text-2xl sm:text-3xl lg:text-4xl font-black text-white leading-tight tracking-tight flex items-center justify-center gap-2.5 mt-0.5">
+              {isReveal && state.correct_letter && correctStyle && (
+                <span
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-sm sm:text-base font-black text-white shadow"
+                  style={{ backgroundColor: correctStyle.hex }}
+                >
+                  <span>{state.correct_letter}</span>
+                  <span>{correctStyle.symbol}</span>
+                </span>
+              )}
+              <span>{isReveal ? state.correct_name_uz : state.question?.name_uz}</span>
             </div>
-            {region.id === "uzbekistan" && (
-              <div className="text-xs text-amber-300 font-medium mt-0.5">
-                Markazi: {isReveal ? state.capital_uz : state.question?.capital_uz}
+
+            {region.id === "uzbekistan" && activeCapital && (
+              <div className="text-xs sm:text-sm text-amber-300 font-semibold mt-0.5">
+                Markazi: {activeCapital}
               </div>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        {/* Right: Answered count, Timer, Advance & Sound */}
+        <div className="flex items-center gap-2.5 justify-self-end">
           {!isReveal ? (
             <>
-              <div className="px-4 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-indigo-300">
+              <div className="hidden md:block px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-indigo-300 whitespace-nowrap">
                 {state.answered_count ?? 0} / {state.total_players ?? 0} javob berdi
               </div>
               <div
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl border font-black text-2xl min-w-[92px] justify-center ${
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl border font-black text-2xl min-w-[88px] justify-center ${
                   localTimer <= 5
                     ? "bg-red-600/25 border-red-500 text-red-300 animate-pulse"
                     : "bg-slate-950 border-slate-700 text-amber-300"
@@ -494,7 +527,7 @@ export function KahootHost({
               <button
                 type="button"
                 onClick={() => sendAction("next_step")}
-                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-sm font-bold text-white"
+                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-sm font-bold text-white whitespace-nowrap"
               >
                 Vaqtni tugatish
               </button>
@@ -503,7 +536,7 @@ export function KahootHost({
             <button
               type="button"
               onClick={() => sendAction("next_step")}
-              className="flex items-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-base font-black text-white shadow-lg"
+              className="flex items-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-base font-black text-white shadow-lg whitespace-nowrap"
             >
               <span>Reytingni ko&apos;rsatish</span>
               <ArrowRight className="w-5 h-5" />
@@ -513,7 +546,7 @@ export function KahootHost({
           <button
             type="button"
             onClick={() => setSoundEnabled((s) => !s)}
-            className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200"
+            className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 shrink-0"
           >
             {soundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5 text-slate-500" />}
           </button>
@@ -536,7 +569,7 @@ export function KahootHost({
 
         {/* Reveal Bar Chart Overlay */}
         {isReveal && (
-          <div className="absolute bottom-5 left-5 z-20 bg-slate-950/92 backdrop-blur-md border border-slate-700 rounded-2xl p-4 w-80 shadow-2xl space-y-2.5">
+          <div className="absolute bottom-5 left-5 z-20 bg-slate-950/95 backdrop-blur-md border border-slate-700 rounded-2xl p-4 w-80 shadow-2xl space-y-2.5">
             <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
               Javoblar taqsimoti ({state.total_players ?? 0} o&apos;quvchi)
             </div>

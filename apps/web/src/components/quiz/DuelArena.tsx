@@ -404,7 +404,7 @@ export function DuelArena({
               {/* Target Prompt Card */}
               <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 w-[min(92%,430px)] pointer-events-none">
                 <div
-                  className={`bg-slate-950/92 backdrop-blur-md border-2 ${side.accentClass} rounded-2xl px-4 py-2.5 shadow-2xl text-center`}
+                  className={`bg-slate-950/95 backdrop-blur-md border-2 ${side.accentClass} rounded-2xl px-4 py-2.5 shadow-2xl text-center`}
                 >
                   <div className="flex items-center justify-center gap-2 mb-0.5">
                     <span
@@ -412,7 +412,7 @@ export function DuelArena({
                     >
                       {side.name}
                     </span>
-                    <span className="text-[11px] text-slate-400">Xaritadan toping:</span>
+                    <span className="text-[11px] text-slate-300">Xaritadan toping:</span>
                   </div>
                   <div className="text-xl sm:text-2xl font-black text-white leading-tight">
                     {side.target.name_uz}

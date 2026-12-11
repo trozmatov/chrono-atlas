@@ -377,7 +377,7 @@ export default function ChronoAtlasApp() {
           )}
 
           <div
-            className={`bg-white/92 dark:bg-slate-950/90 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden transition-all ${
+            className={`bg-white/95 dark:bg-slate-950/90 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden transition-all ${
               layersDockOpen ? "w-56" : "w-auto"
             }`}
           >

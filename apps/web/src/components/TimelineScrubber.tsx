@@ -122,7 +122,7 @@ export function TimelineScrubber() {
 
   return (
     <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 w-[min(760px,calc(100vw-2rem))] pointer-events-auto">
-      <div className="bg-white/92 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700/80 rounded-2xl shadow-2xl px-4 py-2.5 flex flex-col gap-2 transition-all">
+      <div className="bg-white/95 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700/80 rounded-2xl shadow-2xl px-4 py-2.5 flex flex-col gap-2 transition-all">
         {/* Top Row: Centered Playback + Editable Year + Step Granularity + Minimize */}
         <div className="flex items-center justify-between gap-2">
           {/* Left: Comparison A/B selector when in compare mode, or subtle spacer for centering */}

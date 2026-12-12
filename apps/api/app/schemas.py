@@ -82,3 +82,18 @@ class QuizRoomCreateRequest(BaseModel):
     subregion_id: str = Field(default="all", max_length=64)
     question_count: int = Field(default=10, ge=0, le=250)  # 0 = all items
     time_limit: int = Field(default=20, ge=5, le=60)
+
+
+class QuizHttpJoinRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    session_token: Optional[str] = ""
+
+
+class QuizHttpAnswerRequest(BaseModel):
+    session_token: str = Field(min_length=1, max_length=120)
+    choice: str = Field(min_length=1, max_length=4)
+
+
+class QuizHttpReactionRequest(BaseModel):
+    session_token: str = Field(min_length=1, max_length=120)
+    emoji: str = Field(min_length=1, max_length=16)

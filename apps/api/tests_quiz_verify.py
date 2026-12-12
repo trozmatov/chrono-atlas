@@ -216,7 +216,114 @@ def test_quiz_records_and_websocket_lifecycle() -> None:
     assert "Malika" in csv_res.text
 
 
+def test_http_fallback_and_mixed_room() -> None:
+    """Verify mixed room where one student runs purely over HTTP fallback and one over WS."""
+    client = TestClient(app)
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "admin@chronoatlas.org", "password": "ChronoAdmin2026!"},
+    )
+    assert login_res.status_code == 200
+    auth_headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    room_res = client.post(
+        "/api/quiz/rooms",
+        headers=auth_headers,
+        json={
+            "region_id": "uzbekistan",
+            "subregion_id": "all",
+            "question_count": 2,
+            "time_limit": 20,
+        },
+    )
+    assert room_res.status_code == 200
+    pin = room_res.json()["pin"]
+    host_token = room_res.json()["host_token"]
+
+    with client.websocket_connect(f"/ws/quiz/{pin}?role=host&token={host_token}") as ws_host:
+        _ = ws_host.receive_json()  # initial lobby
+
+        # Player 1 joins via HTTP fallback (WS blocked scenario)
+        http_join = client.post(
+            f"/api/quiz/rooms/{pin}/join",
+            json={"name": "HTTP-Ali"},
+        )
+        assert http_join.status_code == 200
+        http_data = http_join.json()
+        assert http_data["type"] == "joined"
+        http_token = http_data["session_token"]
+        _ = ws_host.receive_json()  # host sees HTTP-Ali in lobby
+
+        # Player 2 joins via WebSocket
+        with client.websocket_connect(f"/ws/quiz/{pin}?role=player&name=WS-Vali") as ws_p2:
+            _ = ws_p2.receive_json()
+            _ = ws_p2.receive_json()
+            _ = ws_host.receive_json()
+
+            # Start game
+            ws_host.send_json({"action": "start_game"})
+            _ = ws_host.receive_json()
+            _ = ws_p2.receive_json()
+
+            # HTTP player polls state -> gets question + 4 markers WITHOUT answer keys
+            poll_q = client.get(
+                f"/api/quiz/rooms/{pin}/player-state",
+                params={"session_token": http_token},
+            )
+            assert poll_q.status_code == 200
+            pq = poll_q.json()
+            assert pq["phase"] == "question"
+            assert "correct_letter" not in pq
+            assert "id" not in pq["question"]
+            assert len(pq["markers"]) == 4
+            for mk in pq["markers"]:
+                assert set(mk.keys()) == {"letter", "lng", "lat"}
+
+            room_obj = quiz_manager.get_room(pin)
+            assert room_obj is not None
+            correct_letter = room_obj.questions[0].correct_letter
+
+            # HTTP player submits answer via POST + WS player submits -> auto-reveal triggers cleanly!
+            ans_res = client.post(
+                f"/api/quiz/rooms/{pin}/answer",
+                json={"session_token": http_token, "choice": correct_letter},
+            )
+            assert ans_res.status_code == 200
+            _ = ws_host.receive_json()  # host answered_count = 1
+
+            ws_p2.send_json({"action": "submit_answer", "choice": correct_letter})
+            _ = ws_p2.receive_json()
+            rev_host = ws_host.receive_json()
+            _ = ws_p2.receive_json()
+            assert rev_host["phase"] == "reveal"
+
+            # End game -> HTTP player sees podium and sends reaction via POST
+            ws_host.send_json({"action": "end_game"})
+            _ = ws_host.receive_json()
+            _ = ws_p2.receive_json()
+
+            poll_pod = client.get(
+                f"/api/quiz/rooms/{pin}/player-state",
+                params={"session_token": http_token},
+            )
+            assert poll_pod.status_code == 200
+            assert poll_pod.json()["phase"] == "podium"
+            assert poll_pod.json()["score"] >= 500
+
+            react_http = client.post(
+                f"/api/quiz/rooms/{pin}/reaction",
+                json={"session_token": http_token, "emoji": "👏"},
+            )
+            assert react_http.status_code == 200
+            host_react = ws_host.receive_json()
+            assert host_react["type"] == "reaction"
+            assert host_react["emoji"] == "👏"
+            assert host_react["sender"] == "HTTP-Ali"
+
+
 if __name__ == "__main__":
     test_catalog_integrity()
     test_quiz_records_and_websocket_lifecycle()
+    test_http_fallback_and_mixed_room()
     print("ALL QUIZ & WEBSOCKET TESTS PASSED!")

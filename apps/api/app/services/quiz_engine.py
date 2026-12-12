@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import anyio
 from fastapi import WebSocket
 
 CATALOG_PATH = Path(__file__).resolve().parents[1] / "static_data" / "quiz_catalog.json"
@@ -83,6 +84,7 @@ class PlayerSession:
     kicked: bool = False
     ws: WebSocket | None = None
     last_reaction_at: float = 0.0
+    last_http_seen_at: float = 0.0
     # Per-round state keyed by question_index
     answers: dict[int, dict[str, Any]] = field(default_factory=dict)
 
@@ -126,6 +128,55 @@ class QuizRoom:
     def active_players(self) -> list[PlayerSession]:
         return [p for p in self.players.values() if not p.kicked]
 
+    def is_player_online(self, player: PlayerSession) -> bool:
+        if player.kicked:
+            return False
+        if player.connected:
+            return True
+        return (time.monotonic() - player.last_http_seen_at) < 12.0
+
+    def join_or_resume_player(
+        self,
+        name: str,
+        session_token: str = "",
+        ws: WebSocket | None = None,
+    ) -> tuple[PlayerSession | None, str | None, int]:
+        clean_name = name.strip()[:32]
+        existing = self.players.get(session_token) if session_token else None
+        if existing:
+            if existing.kicked:
+                return None, "kicked", 4003
+            if ws is not None:
+                existing.ws = ws
+                existing.connected = True
+            else:
+                existing.last_http_seen_at = time.monotonic()
+            return existing, None, 0
+
+        if self.locked:
+            return None, "Xona o'qituvchi tomonidan qulflangan.", 4002
+        if not clean_name:
+            return None, "Ismingizni kiriting.", 4000
+
+        existing_names = {p.name.lower() for p in self.active_players}
+        final_name = clean_name
+        suffix = 2
+        while final_name.lower() in existing_names:
+            final_name = f"{clean_name[:28]} ({suffix})"
+            suffix += 1
+
+        new_session = str(uuid.uuid4())
+        player = PlayerSession(
+            player_id=uuid.uuid4().hex[:10],
+            session_token=new_session,
+            name=final_name,
+            ws=ws,
+            connected=ws is not None,
+            last_http_seen_at=0.0 if ws is not None else time.monotonic(),
+        )
+        self.players[new_session] = player
+        return player, None, 0
+
     def current_question(self) -> QuizQuestion | None:
         if 0 <= self.current_index < len(self.questions):
             return self.questions[self.current_index]
@@ -144,7 +195,7 @@ class QuizRoom:
                 "score": p.score,
                 "streak": p.streak,
                 "correct_count": p.correct_count,
-                "connected": p.connected,
+                "connected": self.is_player_online(p),
             }
             for idx, p in enumerate(ordered)
         ]
@@ -167,7 +218,7 @@ class QuizRoom:
                 {
                     "player_id": p.player_id,
                     "name": p.name,
-                    "connected": p.connected,
+                    "connected": self.is_player_online(p),
                 }
                 for p in self.active_players
             ],
@@ -329,13 +380,42 @@ class QuizRoom:
             "top3": ranks[:3],
         }
 
-    async def _send_safe(self, ws: WebSocket | None, payload: dict[str, Any]) -> None:
+    def get_player_state_payload(self, player: PlayerSession) -> dict[str, Any]:
+        if player.kicked:
+            return {"type": "kicked"}
+        if self.phase == "lobby":
+            return {
+                "type": "state",
+                "phase": "lobby",
+                "pin": self.pin,
+                "player_id": player.player_id,
+                "name": player.name,
+                "region_name_uz": self.region["name_uz"],
+                "region": {
+                    "id": self.region["id"],
+                    "name_uz": self.region["name_uz"],
+                    "geojson_url": self.region["geojson_url"],
+                },
+                "subregion": self.subregion,
+                "score": player.score,
+            }
+        if self.phase == "question":
+            return self._question_payload_player(player)
+        if self.phase == "reveal":
+            return self._reveal_payload_player(player)
+        if self.phase == "leaderboard":
+            return self._player_personal_rank_payload(player, False)
+        return self._player_personal_rank_payload(player, True)
+
+    async def _send_safe(self, ws: WebSocket | None, payload: dict[str, Any]) -> bool:
         if ws is None:
-            return
+            return False
         try:
-            await ws.send_json(payload)
+            with anyio.move_on_after(3.0) as scope:
+                await ws.send_json(payload)
+            return not scope.cancelled_caught
         except Exception:
-            pass
+            return False
 
     async def send_state_to_host(self) -> None:
         if self.phase == "lobby":
@@ -350,38 +430,19 @@ class QuizRoom:
             await self._send_safe(self.host_ws, self._leaderboard_or_podium_payload(True))
 
     async def send_state_to_player(self, player: PlayerSession) -> None:
-        if player.kicked:
-            await self._send_safe(player.ws, {"type": "kicked"})
+        if player.ws is None:
             return
-        if self.phase == "lobby":
-            await self._send_safe(player.ws, {
-                "type": "state",
-                "phase": "lobby",
-                "pin": self.pin,
-                "player_id": player.player_id,
-                "name": player.name,
-                "region_name_uz": self.region["name_uz"],
-                "region": {
-                    "id": self.region["id"],
-                    "name_uz": self.region["name_uz"],
-                    "geojson_url": self.region["geojson_url"],
-                },
-                "subregion": self.subregion,
-                "score": player.score,
-            })
-        elif self.phase == "question":
-            await self._send_safe(player.ws, self._question_payload_player(player))
-        elif self.phase == "reveal":
-            await self._send_safe(player.ws, self._reveal_payload_player(player))
-        elif self.phase == "leaderboard":
-            await self._send_safe(player.ws, self._player_personal_rank_payload(player, False))
-        elif self.phase == "podium":
-            await self._send_safe(player.ws, self._player_personal_rank_payload(player, True))
+        payload = self.get_player_state_payload(player)
+        ok = await self._send_safe(player.ws, payload)
+        if not ok:
+            player.ws = None
+            player.connected = False
 
     async def broadcast_all(self) -> None:
-        await self.send_state_to_host()
-        for p in self.active_players:
-            await self.send_state_to_player(p)
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(self.send_state_to_host)
+            for p in self.active_players:
+                tg.start_soon(self.send_state_to_player, p)
 
     def _cancel_timer(self) -> None:
         if self.timer_task and not self.timer_task.done():
@@ -450,9 +511,9 @@ class QuizRoom:
 
         await self.send_state_to_player(player)
 
-        # Check if all connected active players have answered -> reveal immediately
-        connected_active = [p for p in self.active_players if p.connected]
-        if connected_active and all(q.index in p.answers for p in connected_active):
+        # Check if all online active players (WS or HTTP fallback) have answered -> reveal immediately
+        online_active = [p for p in self.active_players if self.is_player_online(p)]
+        if online_active and all(q.index in p.answers for p in online_active):
             await self.reveal_current()
         else:
             await self.send_state_to_host()

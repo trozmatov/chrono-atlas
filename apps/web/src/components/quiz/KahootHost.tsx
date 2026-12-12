@@ -112,60 +112,109 @@ export function KahootHost({
       : `/play?pin=${pin}`;
 
   useEffect(() => {
-    const wsUrl = `${getWsBaseUrl()}/ws/quiz/${pin}?role=host&token=${encodeURIComponent(
-      hostToken
-    )}`;
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
+    let unmounted = false;
+    let reconnectAttempt = 0;
+    let reconnectTimer: number | null = null;
+    let pingId: number | null = null;
 
-    ws.onopen = () => setWsStatus("open");
-    ws.onclose = () => setWsStatus("closed");
-    ws.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(evt.data);
-        if (msg.type === "state") {
-          const next = msg as KahootHostState;
-          setState(next);
-          if (typeof next.remaining_seconds === "number") {
-            setLocalTimer(next.remaining_seconds);
-          }
-          if (next.phase !== lastPhaseRef.current) {
-            if (next.phase === "reveal") {
-              playCorrect(soundRef.current);
+    const connectHost = () => {
+      if (unmounted) return;
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+
+      const wsUrl = `${getWsBaseUrl()}/ws/quiz/${pin}?role=host&token=${encodeURIComponent(
+        hostToken
+      )}`;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        reconnectAttempt = 0;
+        setWsStatus("open");
+      };
+
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg.type === "state") {
+            const next = msg as KahootHostState;
+            setState(next);
+            if (typeof next.remaining_seconds === "number") {
+              setLocalTimer(next.remaining_seconds);
             }
-            lastPhaseRef.current = next.phase;
+            if (next.phase !== lastPhaseRef.current) {
+              if (next.phase === "reveal") {
+                playCorrect(soundRef.current);
+              }
+              lastPhaseRef.current = next.phase;
+            }
+          } else if (msg.type === "reaction" && msg.emoji) {
+            const rid = String(msg.id || `${Date.now()}-${Math.random()}`);
+            const durationMs = 2800 + Math.floor(Math.random() * 900);
+            const item = {
+              id: rid,
+              emoji: String(msg.emoji),
+              sender: String(msg.sender || ""),
+              leftPct: 8 + Math.random() * 84,
+              durationMs,
+            };
+            setFloatingReactions((prev) => [...prev.slice(-29), item]);
+            setReactionCount((c) => c + 1);
+            window.setTimeout(() => {
+              setFloatingReactions((prev) => prev.filter((x) => x.id !== rid));
+            }, durationMs + 120);
           }
-        } else if (msg.type === "reaction" && msg.emoji) {
-          const rid = String(msg.id || `${Date.now()}-${Math.random()}`);
-          const durationMs = 2800 + Math.floor(Math.random() * 900);
-          const item = {
-            id: rid,
-            emoji: String(msg.emoji),
-            sender: String(msg.sender || ""),
-            leftPct: 8 + Math.random() * 84,
-            durationMs,
-          };
-          setFloatingReactions((prev) => [...prev.slice(-29), item]);
-          setReactionCount((c) => c + 1);
-          window.setTimeout(() => {
-            setFloatingReactions((prev) => prev.filter((x) => x.id !== rid));
-          }, durationMs + 120);
+        } catch {
+          // ignore malformed message
         }
-      } catch {
-        // ignore malformed message
+      };
+
+      ws.onclose = (ev) => {
+        if (pingId !== null) {
+          window.clearInterval(pingId);
+          pingId = null;
+        }
+        if (unmounted) return;
+        setWsStatus("closed");
+        if (ev.code === 4001 || ev.code === 4004) return;
+        const delayMs = Math.min(4000, 1000 * Math.pow(2, reconnectAttempt));
+        reconnectAttempt += 1;
+        reconnectTimer = window.setTimeout(connectHost, delayMs);
+      };
+
+      if (pingId !== null) window.clearInterval(pingId);
+      pingId = window.setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ action: "ping" }));
+        }
+      }, 15000);
+    };
+
+    const handleWake = () => {
+      if (document.visibilityState === "hidden" || unmounted) return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        reconnectAttempt = 0;
+        connectHost();
       }
     };
 
-    const pingId = window.setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ action: "ping" }));
-      }
-    }, 20000);
+    connectHost();
+    document.addEventListener("visibilitychange", handleWake);
+    window.addEventListener("online", handleWake);
 
     return () => {
-      window.clearInterval(pingId);
-      ws.close();
-      wsRef.current = null;
+      unmounted = true;
+      document.removeEventListener("visibilitychange", handleWake);
+      window.removeEventListener("online", handleWake);
+      if (pingId !== null) window.clearInterval(pingId);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
     };
   }, [pin, hostToken]);
 
@@ -283,6 +332,15 @@ export function KahootHost({
 
   const activeBbox = state.question?.bbox || subregion.bbox;
 
+  const renderReconnectBanner = () =>
+    wsStatus !== "open" ? (
+      <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full bg-amber-600/95 border border-amber-300 text-xs font-bold text-white shadow-xl animate-pulse">
+        {wsStatus === "connecting"
+          ? "Serverga ulanmoqda..."
+          : "Aloqa uzildi — qayta ulanmoqda..."}
+      </div>
+    ) : null;
+
   const renderConfirmEndModal = () =>
     confirmEndOpen ? (
       <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-6">
@@ -329,6 +387,7 @@ export function KahootHost({
     const players = state.players || [];
     return (
       <div className="min-h-screen bg-slate-950 text-white flex flex-col">
+        {renderReconnectBanner()}
         <header className="h-16 px-6 border-b border-slate-800 bg-slate-900/90 flex items-center justify-between">
           <div>
             <div className="text-xs uppercase tracking-wider text-indigo-400 font-bold">
@@ -783,6 +842,7 @@ export function KahootHost({
 
   return (
     <div className="h-screen w-screen bg-slate-950 text-white flex flex-col overflow-hidden">
+      {renderReconnectBanner()}
       {/* Top Question Banner (Centered) */}
       <header className="min-h-[88px] py-2.5 shrink-0 bg-slate-900 border-b border-slate-800 px-5 grid grid-cols-[1fr_auto_1fr] items-center gap-4 z-20">
         {/* Left: Question counter & region */}

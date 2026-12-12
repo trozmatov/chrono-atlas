@@ -11,7 +11,11 @@ import {
   Gamepad2,
   Loader2,
   LogOut,
+  Map as MapIcon,
+  RefreshCw,
   Trophy,
+  Wifi,
+  WifiOff,
   X,
   XCircle,
 } from "lucide-react";
@@ -27,10 +31,26 @@ import { ConfettiOverlay } from "@/components/quiz/ConfettiOverlay";
 const STORAGE_KEY = "chronoatlas_play_session";
 const REACTIONS = ["👏", "🔥", "🎉", "👑", "💯"] as const;
 
+type ConnMode = "ws" | "http" | "reconnecting" | "offline";
+
 interface StoredPlaySession {
   pin: string;
   name: string;
   session_token: string;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 8000
+): Promise<Response> {
+  const controller = new AbortController();
+  const id = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    window.clearTimeout(id);
+  }
 }
 
 function StudentPlayInner() {
@@ -47,42 +67,233 @@ function StudentPlayInner() {
   const [playerState, setPlayerState] = useState<KahootPlayerState | null>(null);
   const [localTimer, setLocalTimer] = useState(20);
   const [geojson, setGeojson] = useState<GeoJSON.FeatureCollection | null>(null);
+  const [geoFailed, setGeoFailed] = useState(false);
   const [sentReactionCount, setSentReactionCount] = useState(0);
   const [recentEmoji, setRecentEmoji] = useState<string | null>(null);
+  const [connMode, setConnMode] = useState<ConnMode>("offline");
+  const [hideMap, setHideMap] = useState(false);
+  const [pendingChoice, setPendingChoice] = useState<QuizOptionLetter | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const geojsonCacheRef = useRef<Record<string, GeoJSON.FeatureCollection>>({});
   const lastReactionRef = useRef(0);
+  const sessionRef = useRef<StoredPlaySession | null>(null);
+  sessionRef.current = connectedSession;
+  const connModeRef = useRef<ConnMode>(connMode);
+  connModeRef.current = connMode;
+  const manualCloseRef = useRef(false);
+  const unmountedRef = useRef(false);
+  const wsFailCountRef = useRef(0);
+  const lastPongRef = useRef(Date.now());
+  const pingTimerRef = useRef<number | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const handshakeTimerRef = useRef<number | null>(null);
+  const answerSafetyTimerRef = useRef<number | null>(null);
 
-  const connectWebSocket = (pin: string, name: string, existingToken = "") => {
+  const clearWsTimers = () => {
+    if (pingTimerRef.current !== null) {
+      window.clearInterval(pingTimerRef.current);
+      pingTimerRef.current = null;
+    }
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (handshakeTimerRef.current !== null) {
+      window.clearTimeout(handshakeTimerRef.current);
+      handshakeTimerRef.current = null;
+    }
+  };
+
+  const applyPlayerState = (next: KahootPlayerState) => {
+    setPlayerState(next);
+    if (typeof next.remaining_seconds === "number") {
+      setLocalTimer(next.remaining_seconds);
+    }
+    if (next.submitted_choice || next.phase !== "question") {
+      setPendingChoice(null);
+    }
+  };
+
+  const handleRoomClosedOrMissing = (message: string) => {
+    manualCloseRef.current = true;
+    clearWsTimers();
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
     }
+    window.localStorage.removeItem(STORAGE_KEY);
+    setConnectedSession(null);
+    setPlayerState(null);
+    setConnMode("offline");
+    setJoining(false);
+    setError(message);
+  };
+
+  const handleKicked = () => {
+    manualCloseRef.current = true;
+    clearWsTimers();
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+    window.localStorage.removeItem(STORAGE_KEY);
+    setKickedMsg(true);
+    setConnectedSession(null);
+    setPlayerState(null);
+    setConnMode("offline");
+    setJoining(false);
+  };
+
+  const joinViaHttp = async (
+    pin: string,
+    name: string,
+    existingToken = ""
+  ): Promise<boolean> => {
+    try {
+      const res = await fetchWithTimeout(
+        `${API_BASE}/quiz/rooms/${encodeURIComponent(pin)}/join`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, session_token: existingToken }),
+        },
+        8000
+      );
+      if (res.status === 404) {
+        handleRoomClosedOrMissing("O'yin xonasi topilmadi yoki yopilgan.");
+        return false;
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        if (err.detail === "kicked") {
+          handleKicked();
+          return false;
+        }
+        throw new Error(err.detail || "Qo'shilib bo'lmadi.");
+      }
+      const data = await res.json();
+      const sess: StoredPlaySession = {
+        pin: data.pin,
+        name: data.name,
+        session_token: data.session_token,
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sess));
+      setConnectedSession(sess);
+      if (data.state) {
+        applyPlayerState(data.state as KahootPlayerState);
+      }
+      setConnMode("http");
+      setJoining(false);
+      setError(null);
+      return true;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Tarmoqqa ulanib bo'lmadi.");
+      setJoining(false);
+      return false;
+    }
+  };
+
+  const connectWebSocket = (
+    pin: string,
+    name: string,
+    existingToken = "",
+    allowHttpFallbackOnInitial = false
+  ) => {
+    clearWsTimers();
+    if (wsRef.current) {
+      manualCloseRef.current = true;
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+    manualCloseRef.current = false;
 
     const params = new URLSearchParams({
       role: "player",
       name,
       session_token: existingToken,
     });
-    const ws = new WebSocket(`${getWsBaseUrl()}/ws/quiz/${pin}?${params.toString()}`);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(`${getWsBaseUrl()}/ws/quiz/${pin}?${params.toString()}`);
+    } catch {
+      if (existingToken || allowHttpFallbackOnInitial) {
+        void joinViaHttp(pin, name, existingToken);
+      } else {
+        setError("WebSocket ulanishi bloklangan.");
+        setJoining(false);
+      }
+      return;
+    }
     wsRef.current = ws;
 
+    let opened = false;
+    let rejected = false;
+
+    // 5s handshake safety timeout so slow / WS-blocked mobile networks fall back smoothly
+    handshakeTimerRef.current = window.setTimeout(() => {
+      if (opened || rejected || unmountedRef.current) return;
+      wsFailCountRef.current += 1;
+      manualCloseRef.current = true;
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+      if (allowHttpFallbackOnInitial) {
+        void joinViaHttp(pin, name, existingToken);
+      } else if (wsFailCountRef.current >= 2 && existingToken) {
+        setConnMode("http");
+      } else {
+        setConnMode("reconnecting");
+        reconnectTimerRef.current = window.setTimeout(() => {
+          const cur = sessionRef.current;
+          connectWebSocket(cur?.pin || pin, cur?.name || name, cur?.session_token || existingToken);
+        }, 1200);
+      }
+    }, 5000);
+
+    ws.onopen = () => {
+      opened = true;
+      if (handshakeTimerRef.current !== null) {
+        window.clearTimeout(handshakeTimerRef.current);
+        handshakeTimerRef.current = null;
+      }
+      wsFailCountRef.current = 0;
+      lastPongRef.current = Date.now();
+      setConnMode("ws");
+      setError(null);
+
+      // Keepalive heartbeat every 15s + zombie socket check (>25s silence)
+      pingTimerRef.current = window.setInterval(() => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        if (Date.now() - lastPongRef.current > 25000) {
+          ws.close();
+          return;
+        }
+        try {
+          ws.send(JSON.stringify({ action: "ping" }));
+        } catch {
+          ws.close();
+        }
+      }, 15000);
+    };
+
     ws.onmessage = (evt) => {
+      lastPongRef.current = Date.now();
       try {
         const msg = JSON.parse(evt.data);
+        if (msg.type === "pong") return;
         if (msg.type === "error") {
+          rejected = true;
           setError(msg.detail || "Ulanishda xatolik");
           setJoining(false);
           ws.close();
           return;
         }
         if (msg.type === "kicked") {
-          window.localStorage.removeItem(STORAGE_KEY);
-          setKickedMsg(true);
-          setConnectedSession(null);
-          setPlayerState(null);
-          ws.close();
+          rejected = true;
+          handleKicked();
           return;
         }
         if (msg.type === "joined") {
@@ -98,11 +309,7 @@ function StudentPlayInner() {
           return;
         }
         if (msg.type === "state") {
-          const next = msg as KahootPlayerState;
-          setPlayerState(next);
-          if (typeof next.remaining_seconds === "number") {
-            setLocalTimer(next.remaining_seconds);
-          }
+          applyPlayerState(msg as KahootPlayerState);
         }
       } catch {
         // ignore parse errors
@@ -110,49 +317,165 @@ function StudentPlayInner() {
     };
 
     ws.onclose = (ev) => {
-      // Auto-reconnect on transient mobile drop if not kicked / rejected
-      if (ev.code === 1006 || ev.code === 1001) {
-        const raw = window.localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          try {
-            const saved = JSON.parse(raw) as StoredPlaySession;
-            window.setTimeout(() => {
-              connectWebSocket(saved.pin, saved.name, saved.session_token);
-            }, 1500);
-          } catch {
-            // ignore
-          }
-        }
+      if (pingTimerRef.current !== null) {
+        window.clearInterval(pingTimerRef.current);
+        pingTimerRef.current = null;
+      }
+      if (handshakeTimerRef.current !== null) {
+        window.clearTimeout(handshakeTimerRef.current);
+        handshakeTimerRef.current = null;
+      }
+      if (manualCloseRef.current || rejected || unmountedRef.current) return;
+
+      if (ev.code === 4003) {
+        handleKicked();
+        return;
+      }
+      if (ev.code === 4004) {
+        handleRoomClosedOrMissing("O'yin yakunlangan yoki xona yopilgan.");
+        return;
+      }
+      if (ev.code === 4002) {
+        setError("Bu xona o'qituvchi tomonidan qulflangan.");
+        setJoining(false);
+        return;
+      }
+
+      wsFailCountRef.current += 1;
+      const saved = sessionRef.current;
+
+      // If WS fails on initial join, drop cleanly to HTTP fallback
+      if (!saved && allowHttpFallbackOnInitial) {
+        void joinViaHttp(pin, name, existingToken);
+        return;
+      }
+
+      // After 2 failed WS attempts while in game, automatically switch to HTTP Polling fallback
+      if (wsFailCountRef.current >= 2 && saved?.session_token) {
+        setConnMode("http");
+        return;
+      }
+
+      if (saved) {
+        setConnMode("reconnecting");
+        const delayMs = Math.min(4000, 1000 * Math.pow(2, Math.max(0, wsFailCountRef.current - 1)));
+        reconnectTimerRef.current = window.setTimeout(() => {
+          if (unmountedRef.current || connModeRef.current === "http") return;
+          connectWebSocket(saved.pin, saved.name, saved.session_token);
+        }, delayMs);
+      } else {
+        setJoining(false);
+        setError("Server bilan aloqa o'rnatilmadi. Qayta urinib ko'ring.");
       }
     };
   };
 
-  // Attempt seamless auto-reconnect if student refreshes mobile browser during an active game
+  // Seamless auto-reconnect if student refreshes mobile browser during an active game
   useEffect(() => {
+    unmountedRef.current = false;
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    try {
-      const saved = JSON.parse(raw) as StoredPlaySession;
-      if (initialPin && saved.pin !== initialPin) {
-        window.localStorage.removeItem(STORAGE_KEY);
-        return;
-      }
-      fetch(`${API_BASE}/quiz/rooms/${saved.pin}/info`)
-        .then((r) => {
-          if (!r.ok) throw new Error("closed");
-          connectWebSocket(saved.pin, saved.name, saved.session_token);
-        })
-        .catch(() => {
+    if (raw) {
+      try {
+        const saved = JSON.parse(raw) as StoredPlaySession;
+        if (initialPin && saved.pin !== initialPin) {
           window.localStorage.removeItem(STORAGE_KEY);
-        });
-    } catch {
-      window.localStorage.removeItem(STORAGE_KEY);
+        } else {
+          fetchWithTimeout(`${API_BASE}/quiz/rooms/${saved.pin}/info`, {}, 7000)
+            .then((r) => {
+              if (!r.ok) throw new Error("closed");
+              connectWebSocket(saved.pin, saved.name, saved.session_token, true);
+            })
+            .catch(() => {
+              window.localStorage.removeItem(STORAGE_KEY);
+            });
+        }
+      } catch {
+        window.localStorage.removeItem(STORAGE_KEY);
+      }
     }
+
+    // Immediate recovery when student unlocks screen or regains network
+    const handleWake = () => {
+      if (document.visibilityState === "hidden") return;
+      const cur = sessionRef.current;
+      if (!cur) return;
+      if (connModeRef.current !== "http") {
+        const ws = wsRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          wsFailCountRef.current = 0;
+          connectWebSocket(cur.pin, cur.name, cur.session_token);
+        }
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleWake);
+    window.addEventListener("online", handleWake);
+
     return () => {
-      if (wsRef.current) wsRef.current.close();
+      unmountedRef.current = true;
+      manualCloseRef.current = true;
+      document.removeEventListener("visibilitychange", handleWake);
+      window.removeEventListener("online", handleWake);
+      clearWsTimers();
+      if (answerSafetyTimerRef.current !== null) {
+        window.clearTimeout(answerSafetyTimerRef.current);
+      }
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // HTTP Fallback Polling loop (runs whenever WebSocket is blocked or dropped repeatedly)
+  useEffect(() => {
+    if (connMode !== "http" || !connectedSession?.session_token) return;
+    let cancelled = false;
+
+    const pollState = async () => {
+      try {
+        const res = await fetchWithTimeout(
+          `${API_BASE}/quiz/rooms/${encodeURIComponent(
+            connectedSession.pin
+          )}/player-state?session_token=${encodeURIComponent(
+            connectedSession.session_token
+          )}`,
+          {},
+          6000
+        );
+        if (cancelled) return;
+        if (res.status === 403) {
+          handleKicked();
+          return;
+        }
+        if (res.status === 404) {
+          handleRoomClosedOrMissing("O'yin yakunlangan yoki xona yopilgan.");
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          if (data.type === "kicked") {
+            handleKicked();
+            return;
+          }
+          if (data.type === "state") {
+            applyPlayerState(data as KahootPlayerState);
+          }
+        }
+      } catch {
+        // transient poll timeout; next tick will retry
+      }
+    };
+
+    void pollState();
+    const id = window.setInterval(() => void pollState(), 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connMode, connectedSession?.pin, connectedSession?.session_token]);
 
   // Countdown bar during question
   useEffect(() => {
@@ -163,29 +486,51 @@ function StudentPlayInner() {
     return () => window.clearInterval(id);
   }, [playerState?.phase, playerState?.question_index]);
 
-  // Preload region GeoJSON while in lobby / question so map renders immediately on mobile
+  // Clear optimistic pending choice whenever question changes
+  useEffect(() => {
+    setPendingChoice(null);
+    if (answerSafetyTimerRef.current !== null) {
+      window.clearTimeout(answerSafetyTimerRef.current);
+      answerSafetyTimerRef.current = null;
+    }
+  }, [playerState?.question_index, playerState?.phase]);
+
+  // Preload region GeoJSON with 3 retries & timeout so slow mobile connections don't freeze
   const activeGeojsonUrl = playerState?.region?.geojson_url;
   useEffect(() => {
     if (!activeGeojsonUrl) return;
     const cached = geojsonCacheRef.current[activeGeojsonUrl];
     if (cached) {
       setGeojson(cached);
+      setGeoFailed(false);
       return;
     }
     let cancelled = false;
-    fetch(activeGeojsonUrl)
-      .then((res) => {
+    setGeoFailed(false);
+
+    const loadWithRetry = async (attempt: number) => {
+      try {
+        const res = await fetchWithTimeout(activeGeojsonUrl, {}, 8000);
         if (!res.ok) throw new Error("geojson");
-        return res.json() as Promise<GeoJSON.FeatureCollection>;
-      })
-      .then((data) => {
+        const data = (await res.json()) as GeoJSON.FeatureCollection;
         if (cancelled) return;
         geojsonCacheRef.current[activeGeojsonUrl] = data;
         setGeojson(data);
-      })
-      .catch(() => {
-        // ignore transient network failure
-      });
+        setGeoFailed(false);
+      } catch {
+        if (cancelled) return;
+        if (attempt < 3) {
+          const backoff = attempt === 0 ? 1000 : attempt === 1 ? 2500 : 4000;
+          window.setTimeout(() => {
+            if (!cancelled) void loadWithRetry(attempt + 1);
+          }, backoff);
+        } else {
+          setGeoFailed(true);
+        }
+      }
+    };
+
+    void loadWithRetry(0);
     return () => {
       cancelled = true;
     };
@@ -200,9 +545,14 @@ function StudentPlayInner() {
     setJoining(true);
     setError(null);
     setKickedMsg(false);
+    wsFailCountRef.current = 0;
 
     try {
-      const res = await fetch(`${API_BASE}/quiz/rooms/${encodeURIComponent(cleanPin)}/info`);
+      const res = await fetchWithTimeout(
+        `${API_BASE}/quiz/rooms/${encodeURIComponent(cleanPin)}/info`,
+        {},
+        10000
+      );
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || "Bunday PIN-kodli o'yin topilmadi.");
@@ -211,39 +561,120 @@ function StudentPlayInner() {
       if (info.locked) {
         throw new Error("Bu xona o'qituvchi tomonidan qulflangan.");
       }
-      connectWebSocket(cleanPin, cleanName);
+      connectWebSocket(cleanPin, cleanName, "", true);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Qo'shilib bo'lmadi.");
+      setError(
+        err instanceof Error && err.name === "AbortError"
+          ? "Server javob bermadi (vaqt tugadi). Internetni tekshirib qayta urining."
+          : err instanceof Error
+          ? err.message
+          : "Qo'shilib bo'lmadi."
+      );
       setJoining(false);
     }
   };
 
+  const submitAnswerViaHttp = async (choice: QuizOptionLetter) => {
+    const sess = sessionRef.current;
+    if (!sess) return;
+    try {
+      const res = await fetchWithTimeout(
+        `${API_BASE}/quiz/rooms/${encodeURIComponent(sess.pin)}/answer`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_token: sess.session_token, choice }),
+        },
+        7000
+      );
+      if (res.ok) {
+        const next = (await res.json()) as KahootPlayerState;
+        if (next.type === "state") {
+          applyPlayerState(next);
+        }
+      }
+    } catch {
+      // will sync on next poll or WS message
+    }
+  };
+
   const submitChoice = (choice: QuizOptionLetter) => {
+    if (pendingChoice || playerState?.submitted_choice) return;
+    setPendingChoice(choice);
+
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ action: "submit_answer", choice }));
+    if (ws && ws.readyState === WebSocket.OPEN && connMode !== "http") {
+      try {
+        ws.send(JSON.stringify({ action: "submit_answer", choice }));
+        if (answerSafetyTimerRef.current !== null) {
+          window.clearTimeout(answerSafetyTimerRef.current);
+        }
+        // Safety fallback: if WS didn't confirm within 2.2s, deliver via HTTP POST
+        answerSafetyTimerRef.current = window.setTimeout(() => {
+          void submitAnswerViaHttp(choice);
+        }, 2200);
+        return;
+      } catch {
+        // fall through to HTTP immediately
+      }
+    }
+    void submitAnswerViaHttp(choice);
   };
 
   const leaveGame = () => {
+    manualCloseRef.current = true;
+    clearWsTimers();
     window.localStorage.removeItem(STORAGE_KEY);
-    if (wsRef.current) wsRef.current.close();
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
     setConnectedSession(null);
     setPlayerState(null);
+    setConnMode("offline");
     setSentReactionCount(0);
+    setPendingChoice(null);
+  };
+
+  const forceReconnect = () => {
+    const cur = sessionRef.current;
+    if (!cur) return;
+    wsFailCountRef.current = 0;
+    setConnMode("reconnecting");
+    connectWebSocket(cur.pin, cur.name, cur.session_token, true);
   };
 
   const sendReaction = (emoji: string) => {
     const now = Date.now();
     if (now - lastReactionRef.current < 400) return;
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
     lastReactionRef.current = now;
-    ws.send(JSON.stringify({ action: "send_reaction", emoji }));
     setSentReactionCount((c) => c + 1);
     setRecentEmoji(emoji);
     window.setTimeout(() => {
       setRecentEmoji((cur) => (cur === emoji ? null : cur));
     }, 280);
+
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN && connMode !== "http") {
+      try {
+        ws.send(JSON.stringify({ action: "send_reaction", emoji }));
+        return;
+      } catch {
+        // fall through to HTTP
+      }
+    }
+    const sess = sessionRef.current;
+    if (sess) {
+      void fetchWithTimeout(
+        `${API_BASE}/quiz/rooms/${encodeURIComponent(sess.pin)}/reaction`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_token: sess.session_token, emoji }),
+        },
+        5000
+      ).catch(() => {});
+    }
   };
 
   // ---------------- JOIN SCREEN ----------------
@@ -347,7 +778,7 @@ function StudentPlayInner() {
   if (playerState.phase === "question" || playerState.phase === "reveal") {
     const isReveal = playerState.phase === "reveal";
     const isCorrect = Boolean(playerState.is_correct);
-    const submitted = playerState.submitted_choice;
+    const submitted = playerState.submitted_choice || pendingChoice;
     const options = playerState.options || ["A", "B", "C", "D"];
     const regionId = playerState.region?.id || "world";
     const subregionId = playerState.subregion?.id || "all";
@@ -391,21 +822,64 @@ function StudentPlayInner() {
               </span>
             </div>
 
-            <div className="px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-[11px] font-bold text-indigo-300 truncate max-w-[180px]">
+            <div className="px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-[11px] font-bold text-indigo-300 truncate max-w-[140px]">
               {playerState.region?.name_uz || playerState.region_name_uz || "Viktorina"}
             </div>
 
-            {(playerState.streak ?? 0) >= 2 ? (
-              <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/40 text-orange-300 text-xs font-black">
-                <Flame className="w-3.5 h-3.5" />
-                <span>{playerState.streak}</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>Jonli</span>
-              </div>
-            )}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setHideMap((h) => !h)}
+                title={hideMap ? "Xaritani ko'rsatish" : "Yengil rejim (xaritasiz)"}
+                className={`p-1.5 rounded-lg border text-xs transition ${
+                  hideMap
+                    ? "bg-amber-500/20 border-amber-500/50 text-amber-300"
+                    : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <MapIcon className="w-3.5 h-3.5" />
+              </button>
+
+              {(playerState.streak ?? 0) >= 2 && connMode === "ws" ? (
+                <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-orange-500/20 border border-orange-500/40 text-orange-300 text-xs font-black">
+                  <Flame className="w-3.5 h-3.5" />
+                  <span>{playerState.streak}</span>
+                </div>
+              ) : connMode === "reconnecting" ? (
+                <button
+                  type="button"
+                  onClick={forceReconnect}
+                  className="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-500/20 border border-amber-500/40 text-[10px] font-bold text-amber-300"
+                >
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  <span>Ulanmoqda</span>
+                </button>
+              ) : connMode === "http" ? (
+                <button
+                  type="button"
+                  onClick={forceReconnect}
+                  title="HTTP zaxira aloqasi faol (WS qayta urinish)"
+                  className="flex items-center gap-1 px-2 py-1 rounded-full bg-sky-500/20 border border-sky-500/40 text-[10px] font-bold text-sky-300"
+                >
+                  <Wifi className="w-3 h-3" />
+                  <span>Zaxira</span>
+                </button>
+              ) : connMode === "offline" ? (
+                <button
+                  type="button"
+                  onClick={forceReconnect}
+                  className="flex items-center gap-1 px-2 py-1 rounded-full bg-red-500/20 border border-red-500/40 text-[10px] font-bold text-red-300"
+                >
+                  <WifiOff className="w-3 h-3" />
+                  <span>Uzildi</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span>Jonli</span>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* 2. Centered Question Header or Reveal Result Banner */}
@@ -464,30 +938,63 @@ function StudentPlayInner() {
             )}
           </div>
 
-          {/* 3. Framed Interactive Map Card */}
-          <div className="flex-1 min-h-[180px] px-4 py-1 flex flex-col">
-            <div className="relative flex-1 w-full rounded-2xl overflow-hidden border-2 border-slate-700/80 shadow-xl bg-sky-100">
-              <QuizMapCanvas
-                instanceId="student-play-map"
-                geojson={geojson}
-                regionFilterId={regionId}
-                subregionFilterId={subregionId}
-                bbox={activeBbox}
-                correctId={isReveal ? playerState.correct_item_id || null : null}
-                hoverable={false}
-                compactMarkers={true}
-                markers={playerState.markers || []}
-                revealedLetter={isReveal ? playerState.correct_letter || null : null}
-              />
-              {!geojson && (
-                <div className="absolute inset-0 flex items-center justify-center bg-slate-950/50 pointer-events-none">
-                  <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/95 border border-slate-700 text-xs font-semibold text-slate-200">
-                    <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
-                    <span>Xarita yuklanmoqda...</span>
-                  </div>
+          {/* 3. Framed Interactive Map Card (or Lightweight Smartboard Mode) */}
+          <div className="flex-1 min-h-[160px] px-4 py-1 flex flex-col">
+            {hideMap ? (
+              <div className="flex-1 w-full rounded-2xl border-2 border-dashed border-slate-800 bg-slate-900/60 flex flex-col items-center justify-center p-4 text-center gap-2">
+                <MapIcon className="w-8 h-8 text-indigo-400/70" />
+                <div className="text-sm font-bold text-slate-200">Yengil rejim yoqilgan</div>
+                <div className="text-xs text-slate-400 max-w-xs">
+                  Katta doskadagi xaritaga qarab mos variantni ({options.join(", ")}) tanlang.
                 </div>
-              )}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setHideMap(false)}
+                  className="mt-1 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-indigo-300"
+                >
+                  Xaritani ko&apos;rsatish
+                </button>
+              </div>
+            ) : (
+              <div className="relative flex-1 w-full rounded-2xl overflow-hidden border-2 border-slate-700/80 shadow-xl bg-sky-100">
+                <QuizMapCanvas
+                  instanceId="student-play-map"
+                  geojson={geojson}
+                  regionFilterId={regionId}
+                  subregionFilterId={subregionId}
+                  bbox={activeBbox}
+                  correctId={isReveal ? playerState.correct_item_id || null : null}
+                  hoverable={false}
+                  compactMarkers={true}
+                  skipWorldBasemap={regionId === "uzbekistan"}
+                  markers={playerState.markers || []}
+                  revealedLetter={isReveal ? playerState.correct_letter || null : null}
+                />
+                {!geojson && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-slate-950/60 p-4 text-center">
+                    <div className="flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-slate-900/95 border border-slate-700 text-xs font-semibold text-slate-200">
+                      {geoFailed ? (
+                        <>
+                          <span>Xarita yuklanmadi — doskaga qarab javob bering</span>
+                          <button
+                            type="button"
+                            onClick={() => setHideMap(true)}
+                            className="px-3 py-1 rounded-lg bg-indigo-600 text-white font-bold"
+                          >
+                            Yengil rejimga o&apos;tish
+                          </button>
+                        </>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                          <span>Xarita yuklanmoqda...</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 4. Signature Kahoot 2x2 Answer Tiles (Persistent across submit & reveal) */}

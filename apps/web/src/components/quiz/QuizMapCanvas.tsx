@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { Component, useEffect, useRef, useState } from "react";
 import maplibregl, { type GeoJSONSource, type StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { LocateFixed } from "lucide-react";
+import { AlertTriangle, LocateFixed } from "lucide-react";
 import { OPTION_STYLE, type QuizMarker, type QuizOptionLetter } from "@/lib/quizTypes";
 
 interface QuizMapCanvasProps {
@@ -18,10 +18,53 @@ interface QuizMapCanvasProps {
   markers?: QuizMarker[];
   revealedLetter?: QuizOptionLetter | null;
   compactMarkers?: boolean;
+  skipWorldBasemap?: boolean;
   onPickFeature?: (featureId: string, nameUz: string) => void;
 }
 
-function createCleanQuizStyle(): StyleSpecification {
+class MapErrorBoundary extends Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="w-full h-full bg-slate-900 text-slate-200 flex flex-col items-center justify-center p-4 text-center gap-2">
+          <AlertTriangle className="w-7 h-7 text-amber-400" />
+          <div className="text-xs font-bold">
+            Xarita bu qurilmada yuklanmadi — doskaga qarab javob bering
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function createCleanQuizStyle(skipWorldBasemap: boolean): StyleSpecification {
+  if (skipWorldBasemap) {
+    return {
+      version: 8,
+      name: "ChronoAtlas Light Mobile Quiz Map",
+      sources: {},
+      layers: [
+        {
+          id: "quiz-ocean",
+          type: "background",
+          paint: {
+            "background-color": "#e2e8f0",
+          },
+        },
+      ],
+    };
+  }
   return {
     version: 8,
     name: "ChronoAtlas Clean Distraction-Free Quiz Map",
@@ -60,7 +103,7 @@ function createCleanQuizStyle(): StyleSpecification {
   };
 }
 
-export function QuizMapCanvas({
+function QuizMapCanvasInner({
   instanceId,
   geojson,
   regionFilterId,
@@ -72,12 +115,14 @@ export function QuizMapCanvas({
   markers = [],
   revealedLetter = null,
   compactMarkers = false,
+  skipWorldBasemap = false,
   onPickFeature,
 }: QuizMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const readyRef = useRef(false);
   const htmlMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const [mapFailed, setMapFailed] = useState(false);
 
   const onPickRef = useRef(onPickFeature);
   onPickRef.current = onPickFeature;
@@ -146,18 +191,38 @@ export function QuizMapCanvas({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: createCleanQuizStyle(),
-      bounds: [
-        [bbox[0], bbox[1]],
-        [bbox[2], bbox[3]],
-      ],
-      fitBoundsOptions: { padding: boundsPad, maxZoom: 8.5 },
-      attributionControl: false,
-      renderWorldCopies: false,
-    });
+    let map: maplibregl.Map;
+    try {
+      map = new maplibregl.Map({
+        container: containerRef.current,
+        style: createCleanQuizStyle(skipWorldBasemap),
+        bounds: [
+          [bbox[0], bbox[1]],
+          [bbox[2], bbox[3]],
+        ],
+        fitBoundsOptions: { padding: boundsPad, maxZoom: 8.5 },
+        attributionControl: false,
+        renderWorldCopies: false,
+      });
+    } catch {
+      setMapFailed(true);
+      return;
+    }
     mapRef.current = map;
+
+    const canvas = map.getCanvas();
+    const onWebglLost = (ev: Event) => {
+      ev.preventDefault();
+      setMapFailed(true);
+    };
+    canvas.addEventListener("webglcontextlost", onWebglLost);
+
+    map.on("error", (ev) => {
+      const msg = String((ev as { error?: { message?: string } })?.error?.message || "");
+      if (msg.toLowerCase().includes("webgl")) {
+        setMapFailed(true);
+      }
+    });
 
     map.on("load", () => {
       const { polyFc, smallPtFc } = buildFilteredCollections();
@@ -259,6 +324,7 @@ export function QuizMapCanvas({
     ro.observe(containerEl);
 
     return () => {
+      canvas.removeEventListener("webglcontextlost", onWebglLost);
       ro.disconnect();
       htmlMarkersRef.current.forEach((m) => m.remove());
       htmlMarkersRef.current = [];
@@ -267,7 +333,7 @@ export function QuizMapCanvas({
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instanceId]);
+  }, [instanceId, skipWorldBasemap]);
 
   const updatePaintColors = (map: maplibregl.Map) => {
     const cId = correctId || "__none__";
@@ -356,6 +422,17 @@ export function QuizMapCanvas({
     }
   }, [markers, revealedLetter, compactMarkers]);
 
+  if (mapFailed) {
+    return (
+      <div className="w-full h-full bg-slate-900 text-slate-200 flex flex-col items-center justify-center p-4 text-center gap-2">
+        <AlertTriangle className="w-7 h-7 text-amber-400" />
+        <div className="text-xs font-bold">
+          Xarita bu qurilmada yuklanmadi — doskaga qarab javob bering
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative w-full h-full">
       <div ref={containerRef} className="w-full h-full" />
@@ -368,5 +445,13 @@ export function QuizMapCanvas({
         <LocateFixed className="w-4 h-4" />
       </button>
     </div>
+  );
+}
+
+export function QuizMapCanvas(props: QuizMapCanvasProps) {
+  return (
+    <MapErrorBoundary>
+      <QuizMapCanvasInner {...props} />
+    </MapErrorBoundary>
   );
 }

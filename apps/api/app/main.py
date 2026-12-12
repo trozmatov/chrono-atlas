@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import secrets
 import sqlite3
+import time
 import uuid
 from typing import Any
 
@@ -23,12 +24,15 @@ from app.schemas import (
     FeedbackStatusUpdate,
     LoginRequest,
     NoteCreateRequest,
+    QuizHttpAnswerRequest,
+    QuizHttpJoinRequest,
+    QuizHttpReactionRequest,
     QuizRecordSubmitRequest,
     QuizRoomCreateRequest,
     TerritoryUpsertRequest,
     UserCreateRequest,
 )
-from app.services.quiz_engine import PlayerSession, quiz_manager
+from app.services.quiz_engine import quiz_manager
 from app.services.spatial_store import store
 
 app = FastAPI(
@@ -338,6 +342,83 @@ def export_quiz_room_csv(
     )
 
 
+# ---- Public HTTP Fallback Endpoints for Networks Blocking WebSockets ----
+
+@app.post("/api/quiz/rooms/{pin}/join")
+async def quiz_http_join_room(pin: str, req: QuizHttpJoinRequest) -> dict[str, Any]:
+    room = quiz_manager.get_room(pin)
+    if not room:
+        raise HTTPException(status_code=404, detail="O'yin xonasi topilmadi.")
+    player, err_detail, err_code = room.join_or_resume_player(
+        req.name, req.session_token or ""
+    )
+    if player is None:
+        if err_code == 4003:
+            raise HTTPException(status_code=403, detail="kicked")
+        if err_code == 4002:
+            raise HTTPException(status_code=403, detail=err_detail or "Xona qulflangan.")
+        raise HTTPException(status_code=400, detail=err_detail or "Qo'shilib bo'lmadi.")
+
+    player.last_http_seen_at = time.monotonic()
+    await room.send_state_to_host()
+    return {
+        "type": "joined",
+        "pin": room.pin,
+        "player_id": player.player_id,
+        "session_token": player.session_token,
+        "name": player.name,
+        "region_name_uz": room.region["name_uz"],
+        "state": room.get_player_state_payload(player),
+    }
+
+
+@app.get("/api/quiz/rooms/{pin}/player-state")
+def quiz_http_player_state(
+    pin: str,
+    session_token: str = Query(..., description="Player session token"),
+) -> dict[str, Any]:
+    room = quiz_manager.get_room(pin)
+    if not room:
+        raise HTTPException(status_code=404, detail="O'yin xonasi topilmadi.")
+    player = room.players.get(session_token)
+    if not player:
+        raise HTTPException(status_code=404, detail="O'yinchi sessiyasi topilmadi.")
+    if player.kicked:
+        raise HTTPException(status_code=403, detail="kicked")
+    player.last_http_seen_at = time.monotonic()
+    return room.get_player_state_payload(player)
+
+
+@app.post("/api/quiz/rooms/{pin}/answer")
+async def quiz_http_submit_answer(pin: str, req: QuizHttpAnswerRequest) -> dict[str, Any]:
+    room = quiz_manager.get_room(pin)
+    if not room:
+        raise HTTPException(status_code=404, detail="O'yin xonasi topilmadi.")
+    player = room.players.get(req.session_token)
+    if not player:
+        raise HTTPException(status_code=404, detail="O'yinchi sessiyasi topilmadi.")
+    if player.kicked:
+        raise HTTPException(status_code=403, detail="kicked")
+    player.last_http_seen_at = time.monotonic()
+    await room.submit_answer(player, req.choice.strip().upper())
+    return room.get_player_state_payload(player)
+
+
+@app.post("/api/quiz/rooms/{pin}/reaction")
+async def quiz_http_send_reaction(pin: str, req: QuizHttpReactionRequest) -> dict[str, Any]:
+    room = quiz_manager.get_room(pin)
+    if not room:
+        raise HTTPException(status_code=404, detail="O'yin xonasi topilmadi.")
+    player = room.players.get(req.session_token)
+    if not player:
+        raise HTTPException(status_code=404, detail="O'yinchi sessiyasi topilmadi.")
+    if player.kicked:
+        raise HTTPException(status_code=403, detail="kicked")
+    player.last_http_seen_at = time.monotonic()
+    await room.send_reaction(player, req.emoji.strip())
+    return {"ok": True}
+
+
 @app.websocket("/ws/quiz/{pin}")
 async def quiz_websocket_endpoint(
     websocket: WebSocket,
@@ -390,47 +471,17 @@ async def quiz_websocket_endpoint(
         return
 
     # Public student player connection
-    clean_name = name.strip()[:32]
-    existing_player = room.players.get(session_token) if session_token else None
-
-    if existing_player:
-        if existing_player.kicked:
-            await websocket.accept()
+    player, err_detail, err_code = room.join_or_resume_player(
+        name, session_token, ws=websocket
+    )
+    if player is None:
+        await websocket.accept()
+        if err_code == 4003:
             await websocket.send_json({"type": "kicked"})
-            await websocket.close(code=4003)
-            return
-        player = existing_player
-        player.ws = websocket
-        player.connected = True
-    else:
-        if room.locked:
-            await websocket.accept()
-            await websocket.send_json({"type": "error", "detail": "Xona o'qituvchi tomonidan qulflangan."})
-            await websocket.close(code=4002)
-            return
-        if not clean_name:
-            await websocket.accept()
-            await websocket.send_json({"type": "error", "detail": "Ismingizni kiriting."})
-            await websocket.close(code=4000)
-            return
-
-        # Deduplicate visible name gently if duplicate student joins
-        existing_names = {p.name.lower() for p in room.active_players}
-        final_name = clean_name
-        suffix = 2
-        while final_name.lower() in existing_names:
-            final_name = f"{clean_name[:28]} ({suffix})"
-            suffix += 1
-
-        new_session = str(uuid.uuid4())
-        player = PlayerSession(
-            player_id=uuid.uuid4().hex[:10],
-            session_token=new_session,
-            name=final_name,
-            ws=websocket,
-            connected=True,
-        )
-        room.players[new_session] = player
+        else:
+            await websocket.send_json({"type": "error", "detail": err_detail or "Xatolik"})
+        await websocket.close(code=err_code or 4000)
+        return
 
     await websocket.accept()
     await websocket.send_json(

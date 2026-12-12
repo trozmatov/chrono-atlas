@@ -100,3 +100,233 @@ export function playVictory(enabled = true): void {
     playTone(f, durs[i], "triangle", 0.18, delays[i]);
   });
 }
+
+// ==================== BACKGROUND MUSIC ENGINE (ZERO MP3) ====================
+
+export type QuizMusicMode = "lobby" | "quiz" | "urgent";
+
+interface MusicGroove {
+  stepSec: number;
+  bass: (number | null)[];
+  pluck: (number | null)[];
+  brightFilter: number;
+}
+
+// 16-step (4/4 16th-note) musical grooves
+const MUSIC_GROOVES: Record<QuizMusicMode, MusicGroove> = {
+  // Warm C-major / A-minor / F-major / G7 bouncy lobby groove (~108 BPM)
+  lobby: {
+    stepSec: 60 / 108 / 4,
+    brightFilter: 1650,
+    bass: [
+      130.81, null, null, null, 110.0, null, null, null,
+      87.31, null, null, null, 98.0, null, 110.0, null,
+    ],
+    pluck: [
+      523.25, null, 659.25, null, 440.0, null, 523.25, 659.25,
+      349.23, null, 440.0, null, 392.0, null, 493.88, null,
+    ],
+  },
+  // Energetic D-minor game-show quiz groove (~124 BPM)
+  quiz: {
+    stepSec: 60 / 124 / 4,
+    brightFilter: 1850,
+    bass: [
+      73.42, null, 146.83, null, 73.42, null, 110.0, null,
+      65.41, null, 130.81, null, 58.27, null, 65.41, null,
+    ],
+    pluck: [
+      293.66, null, 349.23, null, 440.0, null, 349.23, null,
+      261.63, null, 329.63, null, 392.0, null, 349.23, 329.63,
+    ],
+  },
+  // Fast D-minor final-5-seconds countdown groove (~148 BPM)
+  urgent: {
+    stepSec: 60 / 148 / 4,
+    brightFilter: 2250,
+    bass: [
+      73.42, null, 146.83, null, 87.31, null, 174.61, null,
+      82.41, null, 164.81, null, 98.0, null, 146.83, null,
+    ],
+    pluck: [
+      440.0, 587.33, 523.25, 587.33, 440.0, 587.33, 659.25, 587.33,
+      392.0, 523.25, 587.33, 523.25, 440.0, 659.25, 698.46, 880.0,
+    ],
+  },
+};
+
+let activeMusicMode: QuizMusicMode | null = null;
+let musicIntervalId: number | null = null;
+let musicMasterGain: GainNode | null = null;
+let musicFilterNode: BiquadFilterNode | null = null;
+let musicNextStepTime = 0;
+let musicStepIndex = 0;
+let gestureListenerAttached = false;
+
+function ensureMusicBus(ctx: AudioContext): GainNode | null {
+  if (!musicMasterGain || !musicFilterNode) {
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1800, ctx.currentTime);
+    filter.Q.setValueAtTime(0.7, ctx.currentTime);
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.14, ctx.currentTime);
+
+    filter.connect(master);
+    master.connect(ctx.destination);
+    musicFilterNode = filter;
+    musicMasterGain = master;
+  }
+  return musicFilterNode ? musicMasterGain : null;
+}
+
+function scheduleMusicStep(
+  ctx: AudioContext,
+  when: number,
+  stepIdx: number,
+  mode: QuizMusicMode
+): void {
+  ensureMusicBus(ctx);
+  if (!musicFilterNode) return;
+
+  const groove = MUSIC_GROOVES[mode];
+  const idx = stepIdx % groove.bass.length;
+  musicFilterNode.frequency.setTargetAtTime(groove.brightFilter, when, 0.08);
+
+  // Soft kick on beats 0, 4, 8, 12
+  if (idx % 4 === 0) {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(mode === "urgent" ? 148 : 132, when);
+    osc.frequency.exponentialRampToValueAtTime(48, when + 0.09);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(mode === "lobby" ? 0.16 : 0.22, when + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.12);
+    osc.connect(g);
+    g.connect(musicFilterNode);
+    osc.start(when);
+    osc.stop(when + 0.13);
+  }
+
+  // Light crisp pulse on offbeats (2, 6, 10, 14)
+  if (idx % 4 === 2) {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(mode === "urgent" ? 3200 : 2400, when);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(0.045, when + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.035);
+    osc.connect(g);
+    g.connect(musicFilterNode);
+    osc.start(when);
+    osc.stop(when + 0.045);
+  }
+
+  // Warm triangle bass note
+  const bassFreq = groove.bass[idx];
+  if (bassFreq) {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(bassFreq, when);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(0.24, when + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + groove.stepSec * 1.85);
+    osc.connect(g);
+    g.connect(musicFilterNode);
+    osc.start(when);
+    osc.stop(when + groove.stepSec * 1.95);
+  }
+
+  // Marimba / kalimba-like synth pluck
+  const pluckFreq = groove.pluck[idx];
+  if (pluckFreq) {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = mode === "lobby" ? "sine" : "triangle";
+    osc.frequency.setValueAtTime(pluckFreq, when);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(mode === "lobby" ? 0.14 : 0.16, when + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + groove.stepSec * 1.45);
+    osc.connect(g);
+    g.connect(musicFilterNode);
+    osc.start(when);
+    osc.stop(when + groove.stepSec * 1.55);
+  }
+}
+
+function detachGestureUnlock(): void {
+  if (!gestureListenerAttached || typeof window === "undefined") return;
+  window.removeEventListener("pointerdown", handleGestureUnlock);
+  window.removeEventListener("keydown", handleGestureUnlock);
+  gestureListenerAttached = false;
+}
+
+function handleGestureUnlock(): void {
+  detachGestureUnlock();
+  const ctx = getAudioContext();
+  if (ctx && activeMusicMode) {
+    musicNextStepTime = ctx.currentTime + 0.05;
+  }
+}
+
+export function startQuizMusic(mode: QuizMusicMode): void {
+  if (typeof window === "undefined") return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  if (activeMusicMode === mode && musicIntervalId !== null) {
+    return;
+  }
+
+  activeMusicMode = mode;
+  const bus = ensureMusicBus(ctx);
+  if (bus) {
+    bus.gain.cancelScheduledValues(ctx.currentTime);
+    bus.gain.setTargetAtTime(0.14, ctx.currentTime, 0.06);
+  }
+
+  if (ctx.state === "suspended" && !gestureListenerAttached) {
+    gestureListenerAttached = true;
+    window.addEventListener("pointerdown", handleGestureUnlock, { once: true });
+    window.addEventListener("keydown", handleGestureUnlock, { once: true });
+  }
+
+  if (musicIntervalId === null) {
+    musicNextStepTime = ctx.currentTime + 0.04;
+    musicStepIndex = 0;
+    musicIntervalId = window.setInterval(() => {
+      const c = getAudioContext();
+      if (!c || !activeMusicMode || c.state !== "running") return;
+
+      const lookahead = 0.12;
+      if (musicNextStepTime < c.currentTime - 0.25) {
+        musicNextStepTime = c.currentTime + 0.02;
+      }
+      while (musicNextStepTime < c.currentTime + lookahead) {
+        const curMode = activeMusicMode;
+        const groove = MUSIC_GROOVES[curMode];
+        scheduleMusicStep(c, musicNextStepTime, musicStepIndex, curMode);
+        musicNextStepTime += groove.stepSec;
+        musicStepIndex += 1;
+      }
+    }, 50);
+  }
+}
+
+export function stopQuizMusic(): void {
+  activeMusicMode = null;
+  detachGestureUnlock();
+  if (musicIntervalId !== null) {
+    window.clearInterval(musicIntervalId);
+    musicIntervalId = null;
+  }
+  const ctx = sharedCtx;
+  if (ctx && musicMasterGain) {
+    musicMasterGain.gain.cancelScheduledValues(ctx.currentTime);
+    musicMasterGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05);
+  }
+}

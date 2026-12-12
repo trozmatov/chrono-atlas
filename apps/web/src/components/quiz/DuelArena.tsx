@@ -7,13 +7,21 @@ import {
   Clock,
   Crown,
   LogOut,
+  Music,
   RotateCcw,
   Volume2,
   VolumeX,
   XCircle,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { playCorrect, playTick, playVictory, playWrong } from "@/lib/quizAudio";
+import {
+  playCorrect,
+  playTick,
+  playVictory,
+  playWrong,
+  startQuizMusic,
+  stopQuizMusic,
+} from "@/lib/quizAudio";
 import type { QuizItemMeta, QuizRegionDef, QuizSubregionDef } from "@/lib/quizTypes";
 import { ConfettiOverlay } from "./ConfettiOverlay";
 import { QuizMapCanvas } from "./QuizMapCanvas";
@@ -72,6 +80,7 @@ export function DuelArena({
   const [roundIdx, setRoundIdx] = useState(0);
   const [timeLeft, setTimeLeft] = useState(20);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [musicEnabled, setMusicEnabled] = useState(true);
   const [finished, setFinished] = useState(false);
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
   const [isNewRecord, setIsNewRecord] = useState(false);
@@ -89,6 +98,20 @@ export function DuelArena({
   const p1Target = p1Questions[roundIdx];
   const p2Target = p2Questions[roundIdx];
   const roundSettled = (Boolean(p1Feedback) && Boolean(p2Feedback)) || roundTimedOut;
+  const isUrgentMusic = !roundSettled && timeLeft <= 5;
+
+  // Background music during active 1v1 Duel rounds (with urgent final-5s groove)
+  useEffect(() => {
+    if (!finished && soundEnabled && musicEnabled) {
+      startQuizMusic(isUrgentMusic ? "urgent" : "quiz");
+    } else {
+      stopQuizMusic();
+    }
+  }, [finished, soundEnabled, musicEnabled, isUrgentMusic]);
+
+  useEffect(() => {
+    return () => stopQuizMusic();
+  }, []);
 
   const advanceRound = () => {
     if (autoAdvanceTimerRef.current) {
@@ -331,6 +354,19 @@ export function DuelArena({
           >
             <span>Keyingisi</span>
             <ArrowRight className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMusicEnabled((m) => !m)}
+            title={musicEnabled ? "Fon musiqasini o'chirish" : "Fon musiqasini yoqish"}
+            className={`p-2 rounded-xl border transition ${
+              musicEnabled && soundEnabled
+                ? "bg-indigo-600/25 border-indigo-500/60 text-indigo-300 hover:bg-indigo-600/35"
+                : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-500"
+            }`}
+          >
+            <Music className="w-4 h-4" />
           </button>
 
           <button

@@ -14,6 +14,7 @@ import {
   Flame,
   Lock,
   LogOut,
+  Music,
   Play,
   RotateCcw,
   Unlock,
@@ -29,6 +30,8 @@ import {
   playPodiumStep,
   playTick,
   playVictory,
+  startQuizMusic,
+  stopQuizMusic,
 } from "@/lib/quizAudio";
 import {
   OPTION_STYLE,
@@ -69,6 +72,7 @@ export function KahootHost({
     players: [],
   });
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [musicEnabled, setMusicEnabled] = useState(true);
   const [localTimer, setLocalTimer] = useState(20);
   const [wsStatus, setWsStatus] = useState<"connecting" | "open" | "closed">("connecting");
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
@@ -177,6 +181,26 @@ export function KahootHost({
     }, 1000);
     return () => window.clearInterval(id);
   }, [state.phase, state.question_index]);
+
+  // Background music for Smartboard Host: upbeat in Lobby & Question (fast in last 5s), pauses for Reveal/Podium SFX
+  const isUrgentMusic = state.phase === "question" && localTimer <= 5;
+  useEffect(() => {
+    if (!soundEnabled || !musicEnabled) {
+      stopQuizMusic();
+      return;
+    }
+    if (state.phase === "lobby") {
+      startQuizMusic("lobby");
+    } else if (state.phase === "question") {
+      startQuizMusic(isUrgentMusic ? "urgent" : "quiz");
+    } else {
+      stopQuizMusic();
+    }
+  }, [state.phase, soundEnabled, musicEnabled, isUrgentMusic]);
+
+  useEffect(() => {
+    return () => stopQuizMusic();
+  }, []);
 
   // Dramatic step-by-step Podium reveal choreography
   useEffect(() => {
@@ -327,6 +351,19 @@ export function KahootHost({
             >
               {state.locked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
               <span>{state.locked ? "Lobbi qulflangan" : "Lobbini qulflash"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMusicEnabled((m) => !m)}
+              title={musicEnabled ? "Fon musiqasini o'chirish" : "Fon musiqasini yoqish"}
+              className={`p-2.5 rounded-xl border transition ${
+                musicEnabled && soundEnabled
+                  ? "bg-indigo-600/25 border-indigo-500/60 text-indigo-300 hover:bg-indigo-600/35"
+                  : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-500"
+              }`}
+            >
+              <Music className="w-5 h-5" />
             </button>
 
             <button
@@ -832,6 +869,19 @@ export function KahootHost({
               <ArrowRight className="w-5 h-5" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setMusicEnabled((m) => !m)}
+            title={musicEnabled ? "Fon musiqasini o'chirish" : "Fon musiqasini yoqish"}
+            className={`p-2.5 rounded-xl border shrink-0 transition ${
+              musicEnabled && soundEnabled
+                ? "bg-indigo-600/25 border-indigo-500/60 text-indigo-300 hover:bg-indigo-600/35"
+                : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-500"
+            }`}
+          >
+            <Music className="w-5 h-5" />
+          </button>
 
           <button
             type="button"

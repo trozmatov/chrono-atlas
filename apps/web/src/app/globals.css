@@ -37,3 +37,37 @@ body {
   background: var(--atlas-scroll-thumb);
   border-radius: 3px;
 }
+
+@keyframes podiumRise {
+  0% {
+    opacity: 0;
+    transform: translateY(80px) scale(0.92);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes podiumFloatReaction {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.65);
+  }
+  14% {
+    opacity: 1;
+    transform: translate3d(-10px, -10vh, 0) scale(1.12);
+  }
+  55% {
+    opacity: 0.95;
+    transform: translate3d(14px, -46vh, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-8px, -84vh, 0) scale(0.9);
+  }
+}

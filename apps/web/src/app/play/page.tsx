@@ -22,8 +22,10 @@ import {
   type QuizOptionLetter,
 } from "@/lib/quizTypes";
 import { QuizMapCanvas } from "@/components/quiz/QuizMapCanvas";
+import { ConfettiOverlay } from "@/components/quiz/ConfettiOverlay";
 
 const STORAGE_KEY = "chronoatlas_play_session";
+const REACTIONS = ["👏", "🔥", "🎉", "👑", "💯"] as const;
 
 interface StoredPlaySession {
   pin: string;
@@ -45,9 +47,12 @@ function StudentPlayInner() {
   const [playerState, setPlayerState] = useState<KahootPlayerState | null>(null);
   const [localTimer, setLocalTimer] = useState(20);
   const [geojson, setGeojson] = useState<GeoJSON.FeatureCollection | null>(null);
+  const [sentReactionCount, setSentReactionCount] = useState(0);
+  const [recentEmoji, setRecentEmoji] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const geojsonCacheRef = useRef<Record<string, GeoJSON.FeatureCollection>>({});
+  const lastReactionRef = useRef(0);
 
   const connectWebSocket = (pin: string, name: string, existingToken = "") => {
     if (wsRef.current) {
@@ -224,6 +229,21 @@ function StudentPlayInner() {
     if (wsRef.current) wsRef.current.close();
     setConnectedSession(null);
     setPlayerState(null);
+    setSentReactionCount(0);
+  };
+
+  const sendReaction = (emoji: string) => {
+    const now = Date.now();
+    if (now - lastReactionRef.current < 400) return;
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    lastReactionRef.current = now;
+    ws.send(JSON.stringify({ action: "send_reaction", emoji }));
+    setSentReactionCount((c) => c + 1);
+    setRecentEmoji(emoji);
+    window.setTimeout(() => {
+      setRecentEmoji((cur) => (cur === emoji ? null : cur));
+    }, 280);
   };
 
   // ---------------- JOIN SCREEN ----------------
@@ -605,32 +625,71 @@ function StudentPlayInner() {
   // ---------------- FINAL PODIUM RANK SCREEN ----------------
   const rank = playerState.rank ?? 1;
   return (
-    <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center space-y-6">
-      <div className="w-20 h-20 rounded-3xl bg-amber-500/20 border border-amber-400 flex items-center justify-center text-amber-400">
-        {rank <= 3 ? <Trophy className="w-11 h-11" /> : <Award className="w-11 h-11" />}
-      </div>
-      <div>
-        <div className="text-xs uppercase tracking-widest text-indigo-400 font-bold">
-          O&apos;yin yakunlandi!
-        </div>
-        <h1 className="text-4xl font-black mt-1">{rank}-o&apos;rin!</h1>
-        <p className="text-lg font-bold text-slate-300 mt-1">{connectedSession.name}</p>
-      </div>
+    <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center space-y-5 relative overflow-hidden">
+      <ConfettiOverlay active={rank <= 3} />
 
-      <div className="w-full max-w-xs bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-2">
-        <div className="text-4xl font-black text-indigo-300">{playerState.score ?? 0}</div>
-        <div className="text-xs text-slate-400">
-          {playerState.correct_count ?? 0} / {playerState.total_questions ?? 0} ta to&apos;g&apos;ri javob
+      <div className="relative z-10 w-full max-w-sm flex flex-col items-center space-y-5">
+        <div
+          className={`w-20 h-20 rounded-3xl border flex items-center justify-center ${
+            rank === 1
+              ? "bg-amber-500/25 border-amber-400 text-amber-300 shadow-lg shadow-amber-500/20"
+              : rank <= 3
+              ? "bg-indigo-500/20 border-indigo-400 text-indigo-300"
+              : "bg-slate-800 border-slate-700 text-slate-300"
+          }`}
+        >
+          {rank <= 3 ? <Trophy className="w-11 h-11" /> : <Award className="w-11 h-11" />}
         </div>
-      </div>
 
-      <button
-        type="button"
-        onClick={leaveGame}
-        className="px-6 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-base"
-      >
-        Yangi o&apos;yinga qo&apos;shilish
-      </button>
+        <div>
+          <div className="text-xs uppercase tracking-widest text-indigo-400 font-bold">
+            O&apos;yin yakunlandi!
+          </div>
+          <h1 className="text-4xl font-black mt-1">
+            {rank === 1 ? "🥇 1-o'rin!" : rank === 2 ? "🥈 2-o'rin!" : rank === 3 ? "🥉 3-o'rin!" : `${rank}-o'rin!`}
+          </h1>
+          <p className="text-lg font-bold text-slate-300 mt-1">{connectedSession.name}</p>
+        </div>
+
+        <div className="w-full bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-1.5 shadow-xl">
+          <div className="text-4xl font-black text-indigo-300">{playerState.score ?? 0}</div>
+          <div className="text-xs text-slate-400">
+            {playerState.correct_count ?? 0} / {playerState.total_questions ?? 0} ta to&apos;g&apos;ri javob
+          </div>
+        </div>
+
+        {/* Live Emoji Reactions to Smartboard */}
+        <div className="w-full bg-slate-900/90 border border-slate-800 rounded-3xl p-4 space-y-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-bold text-slate-300">Katta ekranga olqish yuboring!</span>
+            {sentReactionCount > 0 && (
+              <span className="text-amber-300 font-black">{sentReactionCount} ta</span>
+            )}
+          </div>
+          <div className="grid grid-cols-5 gap-2">
+            {REACTIONS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => sendReaction(emoji)}
+                className={`h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-90 border border-slate-700 text-2xl flex items-center justify-center transition ${
+                  recentEmoji === emoji ? "scale-110 ring-2 ring-amber-400 bg-slate-700" : ""
+                }`}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={leaveGame}
+          className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-base transition"
+        >
+          Yangi o&apos;yinga qo&apos;shilish
+        </button>
+      </div>
     </div>
   );
 }

@@ -18,6 +18,7 @@ from fastapi import WebSocket
 
 CATALOG_PATH = Path(__file__).resolve().parents[1] / "static_data" / "quiz_catalog.json"
 LETTERS = ["A", "B", "C", "D"]
+ALLOWED_REACTIONS = {"👏", "🔥", "🎉", "👑", "💯"}
 
 
 def load_quiz_catalog() -> dict[str, Any]:
@@ -81,6 +82,7 @@ class PlayerSession:
     connected: bool = True
     kicked: bool = False
     ws: WebSocket | None = None
+    last_reaction_at: float = 0.0
     # Per-round state keyed by question_index
     answers: dict[int, dict[str, Any]] = field(default_factory=dict)
 
@@ -478,6 +480,25 @@ class QuizRoom:
         self._cancel_timer()
         self.phase = "podium"
         await self.broadcast_all()
+
+    async def send_reaction(self, player: PlayerSession, emoji: str) -> None:
+        if self.phase != "podium" or player.kicked:
+            return
+        if emoji not in ALLOWED_REACTIONS:
+            return
+        now = time.monotonic()
+        if now - player.last_reaction_at < 0.4:
+            return
+        player.last_reaction_at = now
+        await self._send_safe(
+            self.host_ws,
+            {
+                "type": "reaction",
+                "id": uuid.uuid4().hex[:8],
+                "emoji": emoji,
+                "sender": player.name,
+            },
+        )
 
     async def kick_player(self, player_id: str) -> None:
         for p in self.players.values():

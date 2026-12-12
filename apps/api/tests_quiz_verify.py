@@ -201,6 +201,14 @@ def test_quiz_records_and_websocket_lifecycle() -> None:
                     assert podium_p1["score"] == rev_p1["score"]
                     assert podium_p2["phase"] == "podium"
 
+                    # Student sends live emoji reaction on Podium -> Host receives it; invalid emoji ignored cleanly
+                    ws_p1_re.send_json({"action": "send_reaction", "emoji": "invalid"})
+                    ws_p1_re.send_json({"action": "send_reaction", "emoji": "🔥"})
+                    react_msg = ws_host.receive_json()
+                    assert react_msg["type"] == "reaction"
+                    assert react_msg["emoji"] == "🔥"
+                    assert react_msg["sender"] == "Jasur"
+
     # 6. CSV Export check
     csv_res = client.get(f"/api/quiz/rooms/{pin}/export.csv?token={host_token}")
     assert csv_res.status_code == 200

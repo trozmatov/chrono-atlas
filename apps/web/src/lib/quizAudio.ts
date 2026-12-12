@@ -61,6 +61,36 @@ export function playWrong(enabled = true): void {
   playTone(185, 0.28, "sawtooth", 0.11, 0.13);
 }
 
+export function playDrumroll(enabled = true, durationSec = 1.0): void {
+  if (!enabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const hits = Math.max(8, Math.round(durationSec * 15));
+  for (let i = 0; i < hits; i++) {
+    const progress = i / hits;
+    const delay = progress * durationSec;
+    const freq = 105 + progress * 55;
+    const vol = 0.04 + progress * 0.09;
+    playTone(freq, 0.055, "triangle", vol, delay);
+    if (i % 2 === 0) {
+      playTone(freq * 1.9, 0.03, "square", vol * 0.35, delay + 0.01);
+    }
+  }
+}
+
+export function playPodiumStep(rank: 2 | 3, enabled = true): void {
+  if (!enabled) return;
+  if (rank === 3) {
+    playTone(392.0, 0.14, "triangle", 0.15, 0.0); // G4
+    playTone(523.25, 0.24, "triangle", 0.18, 0.11); // C5
+  } else {
+    playTone(440.0, 0.13, "triangle", 0.16, 0.0); // A4
+    playTone(554.37, 0.13, "triangle", 0.17, 0.1); // C#5
+    playTone(659.25, 0.26, "triangle", 0.2, 0.2); // E5
+  }
+}
+
 export function playVictory(enabled = true): void {
   if (!enabled) return;
   const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];

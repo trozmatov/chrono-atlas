@@ -10,6 +10,7 @@ import {
   Copy,
   Crown,
   Download,
+  FastForward,
   Flame,
   Lock,
   LogOut,
@@ -22,7 +23,13 @@ import {
   X,
 } from "lucide-react";
 import { API_BASE, getWsBaseUrl } from "@/lib/api";
-import { playCorrect, playTick, playVictory } from "@/lib/quizAudio";
+import {
+  playCorrect,
+  playDrumroll,
+  playPodiumStep,
+  playTick,
+  playVictory,
+} from "@/lib/quizAudio";
 import {
   OPTION_STYLE,
   type KahootHostState,
@@ -66,6 +73,12 @@ export function KahootHost({
   const [wsStatus, setWsStatus] = useState<"connecting" | "open" | "closed">("connecting");
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [podiumStage, setPodiumStage] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [floatingReactions, setFloatingReactions] = useState<
+    Array<{ id: string; emoji: string; sender: string; leftPct: number; durationMs: number }>
+  >([]);
+  const [reactionCount, setReactionCount] = useState(0);
+  const podiumTimersRef = useRef<number[]>([]);
 
   const handleCopyLink = async () => {
     try {
@@ -115,11 +128,24 @@ export function KahootHost({
           if (next.phase !== lastPhaseRef.current) {
             if (next.phase === "reveal") {
               playCorrect(soundRef.current);
-            } else if (next.phase === "podium") {
-              playVictory(soundRef.current);
             }
             lastPhaseRef.current = next.phase;
           }
+        } else if (msg.type === "reaction" && msg.emoji) {
+          const rid = String(msg.id || `${Date.now()}-${Math.random()}`);
+          const durationMs = 2800 + Math.floor(Math.random() * 900);
+          const item = {
+            id: rid,
+            emoji: String(msg.emoji),
+            sender: String(msg.sender || ""),
+            leftPct: 8 + Math.random() * 84,
+            durationMs,
+          };
+          setFloatingReactions((prev) => [...prev.slice(-29), item]);
+          setReactionCount((c) => c + 1);
+          window.setTimeout(() => {
+            setFloatingReactions((prev) => prev.filter((x) => x.id !== rid));
+          }, durationMs + 120);
         }
       } catch {
         // ignore malformed message
@@ -151,6 +177,78 @@ export function KahootHost({
     }, 1000);
     return () => window.clearInterval(id);
   }, [state.phase, state.question_index]);
+
+  // Dramatic step-by-step Podium reveal choreography
+  useEffect(() => {
+    podiumTimersRef.current.forEach((id) => window.clearTimeout(id));
+    podiumTimersRef.current = [];
+
+    if (state.phase !== "podium") {
+      setPodiumStage(0);
+      setFloatingReactions([]);
+      setReactionCount(0);
+      return;
+    }
+
+    const totalRanked = (state.leaderboard || []).length;
+    const schedule = (ms: number, fn: () => void) => {
+      const id = window.setTimeout(fn, ms);
+      podiumTimersRef.current.push(id);
+    };
+
+    if (totalRanked >= 3) {
+      playDrumroll(soundRef.current, 1.0);
+      schedule(1100, () => {
+        setPodiumStage(1);
+        playPodiumStep(3, soundRef.current);
+      });
+      schedule(1450, () => playDrumroll(soundRef.current, 0.95));
+      schedule(2450, () => {
+        setPodiumStage(2);
+        playPodiumStep(2, soundRef.current);
+      });
+      schedule(2850, () => playDrumroll(soundRef.current, 1.2));
+      schedule(4150, () => {
+        setPodiumStage(3);
+        playVictory(soundRef.current);
+      });
+      schedule(4900, () => setPodiumStage(4));
+    } else if (totalRanked === 2) {
+      playDrumroll(soundRef.current, 1.0);
+      schedule(1100, () => {
+        setPodiumStage(2);
+        playPodiumStep(2, soundRef.current);
+      });
+      schedule(1500, () => playDrumroll(soundRef.current, 1.1));
+      schedule(2650, () => {
+        setPodiumStage(3);
+        playVictory(soundRef.current);
+      });
+      schedule(3400, () => setPodiumStage(4));
+    } else {
+      playDrumroll(soundRef.current, 1.05);
+      schedule(1150, () => {
+        setPodiumStage(3);
+        playVictory(soundRef.current);
+      });
+      schedule(1900, () => setPodiumStage(4));
+    }
+
+    return () => {
+      podiumTimersRef.current.forEach((id) => window.clearTimeout(id));
+      podiumTimersRef.current = [];
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.phase]);
+
+  const skipPodiumReveal = () => {
+    podiumTimersRef.current.forEach((id) => window.clearTimeout(id));
+    podiumTimersRef.current = [];
+    if (podiumStage < 3) {
+      playVictory(soundRef.current);
+    }
+    setPodiumStage(4);
+  };
 
   const sendAction = (action: string, extra: Record<string, unknown> = {}) => {
     const ws = wsRef.current;
@@ -369,109 +467,205 @@ export function KahootHost({
     const top1 = lb[0];
     const top2 = lb[1];
     const top3 = lb[2];
+    const show3rd = podiumStage >= 1 && Boolean(top3);
+    const show2nd = podiumStage >= 2 && Boolean(top2);
+    const show1st = podiumStage >= 3;
+    const showRest = podiumStage >= 4;
     const exportHref = `${API_BASE}/quiz/rooms/${pin}/export.csv?token=${encodeURIComponent(
       hostToken
     )}`;
 
     return (
       <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 relative overflow-hidden">
-        <ConfettiOverlay active={true} />
-        <div className="relative z-10 max-w-4xl w-full space-y-8 text-center">
+        <ConfettiOverlay active={show1st} />
+
+        {/* Live Student Floating Emoji Reactions Layer */}
+        <div className="fixed inset-0 z-30 pointer-events-none overflow-hidden">
+          {floatingReactions.map((r) => (
+            <div
+              key={r.id}
+              style={{
+                left: `${r.leftPct}%`,
+                bottom: "36px",
+                animation: `podiumFloatReaction ${r.durationMs}ms cubic-bezier(0.22, 0.8, 0.36, 1) forwards`,
+              }}
+              className="absolute -translate-x-1/2 flex flex-col items-center gap-1 will-change-transform"
+            >
+              <span className="text-4xl sm:text-5xl drop-shadow-[0_6px_14px_rgba(0,0,0,0.6)]">
+                {r.emoji}
+              </span>
+              {r.sender && (
+                <span className="px-2 py-0.5 rounded-full bg-slate-900/90 border border-slate-700 text-[11px] font-bold text-slate-200 whitespace-nowrap shadow">
+                  {r.sender}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* Top-Right Controls: Skip Reveal + Sound */}
+        <div className="fixed top-4 right-4 z-40 flex items-center gap-2">
+          {!showRest && (
+            <button
+              type="button"
+              onClick={skipPodiumReveal}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-100 shadow-lg transition"
+            >
+              <FastForward className="w-4 h-4 text-amber-300" />
+              <span>Hammasini ochish</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setSoundEnabled((s) => !s)}
+            className="p-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 shadow-lg"
+          >
+            {soundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5 text-slate-500" />}
+          </button>
+        </div>
+
+        <div className="relative z-10 max-w-4xl w-full space-y-7 text-center">
           <div>
             <span className="text-xs uppercase tracking-widest px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 font-bold">
               {region.name_uz} • Yakuniy Natijalar
             </span>
-            <h1 className="text-4xl sm:text-5xl font-black mt-3">G&apos;oliblar Podiumi!</h1>
+            <h1 className="text-4xl sm:text-5xl font-black mt-3 tracking-tight">
+              {show1st ? "G'oliblar Podiumi!" : "G'oliblar e'lon qilinmoqda..."}
+            </h1>
+            <div className="mt-2 inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-slate-900/90 border border-slate-800 text-xs text-slate-300">
+              <span>O&apos;quvchilar telefonidan reaksiya yuborishi mumkin 👏 🔥 🎉</span>
+              {reactionCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-black">
+                  {reactionCount} ta olqish!
+                </span>
+              )}
+            </div>
           </div>
 
           {/* 2nd - 1st - 3rd Podium */}
-          <div className="grid grid-cols-3 gap-4 items-end max-w-3xl mx-auto pt-4">
+          <div className="grid grid-cols-3 gap-4 items-end max-w-3xl mx-auto pt-4 min-h-[280px]">
             {/* 2nd Place */}
-            <div className="bg-slate-900 border-2 border-slate-500/70 rounded-t-3xl p-5 flex flex-col items-center justify-end min-h-[200px]">
-              <div className="text-3xl font-black text-slate-300 mb-1">2</div>
-              <div className="text-lg font-bold text-white truncate max-w-full">
-                {top2 ? top2.name : "—"}
+            {show2nd ? (
+              <div
+                style={{ animation: "podiumRise 650ms cubic-bezier(0.22, 1, 0.36, 1) forwards" }}
+                className="bg-gradient-to-b from-slate-700/35 to-slate-900 border-2 border-slate-400/80 rounded-t-3xl p-5 flex flex-col items-center justify-end min-h-[205px] shadow-xl"
+              >
+                <div className="text-3xl mb-1">🥈</div>
+                <div className="text-2xl font-black text-slate-200 mb-0.5">2</div>
+                <div className="text-lg font-bold text-white truncate max-w-full">
+                  {top2 ? top2.name : "—"}
+                </div>
+                <div className="text-2xl font-black text-slate-200 mt-1">
+                  {top2 ? top2.score : 0}
+                </div>
+                <div className="text-xs text-slate-400">
+                  {top2 ? `${top2.correct_count} to'g'ri` : ""}
+                </div>
               </div>
-              <div className="text-2xl font-black text-slate-300 mt-1">
-                {top2 ? top2.score : 0}
+            ) : (
+              <div className="min-h-[205px] rounded-t-3xl border border-dashed border-slate-800/70 bg-slate-900/20 flex items-center justify-center text-slate-700 font-black text-3xl">
+                2
               </div>
-              <div className="text-xs text-slate-400">
-                {top2 ? `${top2.correct_count} to'g'ri` : ""}
-              </div>
-            </div>
+            )}
 
             {/* 1st Place */}
-            <div className="bg-gradient-to-b from-amber-500/25 to-slate-900 border-2 border-amber-400 rounded-t-3xl p-6 flex flex-col items-center justify-end min-h-[260px] shadow-2xl shadow-amber-500/20">
-              <Crown className="w-10 h-10 text-amber-400 mb-2" />
-              <div className="text-4xl font-black text-amber-400 mb-1">1</div>
-              <div className="text-2xl font-black text-white truncate max-w-full">
-                {top1 ? top1.name : "—"}
+            {show1st ? (
+              <div
+                style={{ animation: "podiumRise 750ms cubic-bezier(0.22, 1, 0.36, 1) forwards" }}
+                className="bg-gradient-to-b from-amber-500/35 via-amber-500/15 to-slate-900 border-2 border-amber-400 rounded-t-3xl p-6 flex flex-col items-center justify-end min-h-[268px] shadow-2xl shadow-amber-500/30 ring-2 ring-amber-300/30"
+              >
+                <Crown className="w-11 h-11 text-amber-300 mb-1 animate-bounce drop-shadow-[0_0_12px_rgba(251,191,36,0.8)]" />
+                <div className="text-4xl font-black text-amber-300 mb-0.5">1</div>
+                <div className="text-2xl font-black text-white truncate max-w-full">
+                  {top1 ? top1.name : "—"}
+                </div>
+                <div className="text-3xl font-black text-amber-300 mt-1">
+                  {top1 ? top1.score : 0}
+                </div>
+                <div className="text-xs text-amber-200/90 font-semibold">
+                  {top1 ? `${top1.correct_count} to'g'ri` : ""}
+                </div>
               </div>
-              <div className="text-3xl font-black text-amber-300 mt-1">
-                {top1 ? top1.score : 0}
+            ) : (
+              <div className="min-h-[268px] rounded-t-3xl border border-dashed border-amber-500/30 bg-slate-900/30 flex flex-col items-center justify-center gap-2 text-amber-500/40">
+                <Crown className="w-9 h-9 animate-pulse" />
+                <span className="font-black text-3xl">?</span>
               </div>
-              <div className="text-xs text-amber-200/80">
-                {top1 ? `${top1.correct_count} to'g'ri` : ""}
-              </div>
-            </div>
+            )}
 
             {/* 3rd Place */}
-            <div className="bg-slate-900 border-2 border-amber-700/70 rounded-t-3xl p-5 flex flex-col items-center justify-end min-h-[165px]">
-              <div className="text-2xl font-black text-amber-600 mb-1">3</div>
-              <div className="text-lg font-bold text-white truncate max-w-full">
-                {top3 ? top3.name : "—"}
+            {show3rd ? (
+              <div
+                style={{ animation: "podiumRise 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards" }}
+                className="bg-gradient-to-b from-amber-700/30 to-slate-900 border-2 border-amber-600/80 rounded-t-3xl p-5 flex flex-col items-center justify-end min-h-[170px] shadow-lg"
+              >
+                <div className="text-2xl mb-1">🥉</div>
+                <div className="text-2xl font-black text-amber-500 mb-0.5">3</div>
+                <div className="text-lg font-bold text-white truncate max-w-full">
+                  {top3 ? top3.name : "—"}
+                </div>
+                <div className="text-xl font-black text-amber-400 mt-1">
+                  {top3 ? top3.score : 0}
+                </div>
+                <div className="text-xs text-slate-400">
+                  {top3 ? `${top3.correct_count} to'g'ri` : ""}
+                </div>
               </div>
-              <div className="text-xl font-black text-amber-500 mt-1">
-                {top3 ? top3.score : 0}
+            ) : (
+              <div className="min-h-[170px] rounded-t-3xl border border-dashed border-slate-800/70 bg-slate-900/20 flex items-center justify-center text-slate-700 font-black text-3xl">
+                3
               </div>
-              <div className="text-xs text-slate-400">
-                {top3 ? `${top3.correct_count} to'g'ri` : ""}
-              </div>
-            </div>
+            )}
           </div>
 
-          {/* Remaining Top Players */}
-          {lb.length > 3 && (
-            <div className="max-w-xl mx-auto bg-slate-900/90 border border-slate-800 rounded-2xl p-4 space-y-2 text-left">
-              {lb.slice(3, 8).map((r) => (
-                <div
-                  key={r.player_id}
-                  className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950 text-sm"
-                >
-                  <span className="font-bold text-slate-200">
-                    {r.rank}. {r.name}
-                  </span>
-                  <span className="font-black text-indigo-300">{r.score} ball</span>
-                </div>
-              ))}
+          {/* Remaining Top Players + Action Buttons (appear once reveal completes) */}
+          <div
+            className={`space-y-6 transition-all duration-500 ${
+              showRest ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4 pointer-events-none"
+            }`}
+          >
+            {lb.length > 3 && (
+              <div className="max-w-xl mx-auto bg-slate-900/90 border border-slate-800 rounded-2xl p-4 space-y-2 text-left">
+                {lb.slice(3, 8).map((r) => (
+                  <div
+                    key={r.player_id}
+                    className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950 text-sm"
+                  >
+                    <span className="font-bold text-slate-200">
+                      {r.rank}. {r.name}
+                    </span>
+                    <span className="font-black text-indigo-300">{r.score} ball</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <a
+                href={exportHref}
+                className="flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm transition"
+              >
+                <Download className="w-4 h-4" />
+                <span>Natijalarni CSV yuklab olish</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={onNewGame}
+                className="flex items-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm transition"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Yangi o&apos;yin</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onBackToLobby}
+                className="px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-sm transition"
+              >
+                Bosh sahifaga qaytish
+              </button>
             </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <a
-              href={exportHref}
-              className="flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm transition"
-            >
-              <Download className="w-4 h-4" />
-              <span>Natijalarni CSV yuklab olish</span>
-            </a>
-
-            <button
-              type="button"
-              onClick={onNewGame}
-              className="flex items-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm transition"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Yangi o&apos;yin</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onBackToLobby}
-              className="px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-sm transition"
-            >
-              Bosh sahifaga qaytish
-            </button>
           </div>
         </div>
       </div>

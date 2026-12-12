@@ -453,6 +453,9 @@ async def quiz_websocket_endpoint(
             if action == "submit_answer":
                 choice = str(msg.get("choice") or "").upper()
                 await room.submit_answer(player, choice)
+            elif action == "send_reaction":
+                emoji = str(msg.get("emoji") or "").strip()
+                await room.send_reaction(player, emoji)
             elif action == "ping":
                 await websocket.send_json({"type": "pong"})
     except WebSocketDisconnect:

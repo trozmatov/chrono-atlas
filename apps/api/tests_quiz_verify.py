@@ -659,7 +659,22 @@ def test_guest_demo_access_control() -> None:
     )
     assert len(pb["trade_routes"]["features"]) >= 12
     assert len(pb["demographics_points"]["features"]) >= 35
-    assert len(pb["cultural_layers"]["features"]) >= 12
+    cult_feats = pb["cultural_layers"]["features"]
+    assert len(cult_feats) >= 22
+    assert sum(1 for f in cult_feats if f["properties"]["category"] == "religion") >= 10
+    assert sum(1 for f in cult_feats if f["properties"]["category"] == "language") >= 10
+    for f in cult_feats:
+        props = f["properties"]
+        assert props.get("short_uz") and props.get("description_uz")
+        assert props.get("label_lng") is not None and props.get("label_lat") is not None
+        assert props.get("start_year") is not None and props.get("end_year") is not None
+        geom = f["geometry"]
+        rings = (
+            [p[0] for p in geom["coordinates"]]
+            if geom["type"] == "MultiPolygon"
+            else [geom["coordinates"][0]]
+        )
+        assert max(len(r) for r in rings) >= 6
 
     assert client.get("/api/atlas/epochs/epoch_6").status_code == 200
     assert client.get("/api/atlas/epochs/epoch_7").status_code == 200

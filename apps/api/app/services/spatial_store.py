@@ -364,10 +364,8 @@ class PlatformStore:
             route_by_id.setdefault(cr["id"], cr)
         base_data["trade_routes"] = list(route_by_id.values())
 
-        cult_by_id = {c["id"]: c for c in base_data.get("cultural_layers", [])}
-        for cc in get_curated_cultural_layers():
-            cult_by_id.setdefault(cc["id"], cc)
-        base_data["cultural_layers"] = list(cult_by_id.values())
+        # Replace legacy crude ETL cultural boxes with coastline-clipped curated layers
+        base_data["cultural_layers"] = get_curated_cultural_layers()
 
         demo_existing = base_data.get("demographics", [])
         demo_keys = {
@@ -554,11 +552,19 @@ class PlatformStore:
                 "properties": {
                     "id": c["id"],
                     "category": c["category"],
+                    "short_uz": c.get("short_uz", c["name_uz"]),
+                    "short_en": c.get("short_en", c["name_en"]),
                     "name_uz": c["name_uz"],
                     "name_en": c["name_en"],
+                    "description_uz": c.get("description_uz", ""),
+                    "description_en": c.get("description_en", ""),
                     "color_hex": c["color_hex"],
+                    "start_year": c.get("start_year"),
+                    "end_year": c.get("end_year"),
                     "start_jdn": c["start_jdn"],
                     "end_jdn": c["end_jdn"],
+                    "label_lng": (c.get("label_point") or [0, 0])[0],
+                    "label_lat": (c.get("label_point") or [0, 0])[1],
                     "dominance_level": c.get("dominance_level", "majority"),
                 },
                 "geometry": c["geometry"],

@@ -6,6 +6,7 @@ export type CompareMode = "none" | "split" | "swipe" | "diff";
 export type ProjectionMode = "globe" | "mercator";
 export type ThemeMode = "light" | "dark";
 export type LayerId = "polities" | "military" | "trade" | "demographics" | "culture";
+export type CultureFilter = "all" | "religion" | "language";
 
 export interface CameraState {
   lng: number;
@@ -25,6 +26,7 @@ interface AtlasState {
   compareMode: CompareMode;
   diffPolitySlug: string;
   activeLayers: LayerId[];
+  cultureFilter: CultureFilter;
   selectedPolitySlug: string | null;
   camera: CameraState;
   pinNoteMode: boolean;
@@ -45,6 +47,7 @@ interface AtlasState {
   setDiffPolitySlug: (slug: string) => void;
   toggleLayer: (layer: LayerId) => void;
   setActiveLayers: (layers: LayerId[]) => void;
+  setCultureFilter: (filter: CultureFilter) => void;
   setSelectedPolitySlug: (slug: string | null) => void;
   setCamera: (cam: CameraState) => void;
   setPinNoteMode: (active: boolean) => void;
@@ -67,6 +70,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   compareMode: "none",
   diffPolitySlug: "timurid-empire",
   activeLayers: ["polities", "military", "trade"],
+  cultureFilter: "all",
   selectedPolitySlug: null,
   camera: { lng: 62.5, lat: 38.5, zoom: 3.3 },
   pinNoteMode: false,
@@ -116,6 +120,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
         : [...state.activeLayers, layer],
     })),
   setActiveLayers: (activeLayers) => set({ activeLayers }),
+  setCultureFilter: (cultureFilter) => set({ cultureFilter }),
   setSelectedPolitySlug: (selectedPolitySlug) => set({ selectedPolitySlug }),
   setCamera: (camera) => set({ camera }),
   setPinNoteMode: (pinNoteMode) => set({ pinNoteMode }),

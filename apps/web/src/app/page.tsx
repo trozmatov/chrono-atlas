@@ -42,6 +42,7 @@ import { dateToJdn, jdnToDate } from "@/lib/jdn";
 import {
   useAtlasStore,
   type CompareMode,
+  type CultureFilter,
   type LayerId,
   type ThemeMode,
 } from "@/store/useAtlasStore";
@@ -59,6 +60,7 @@ export default function ChronoAtlasApp() {
     compareMode,
     diffPolitySlug,
     activeLayers,
+    cultureFilter,
     selectedPolitySlug,
     camera,
     pinNoteMode,
@@ -74,6 +76,7 @@ export default function ChronoAtlasApp() {
     setCompareMode,
     toggleLayer,
     setActiveLayers,
+    setCultureFilter,
     setSelectedPolitySlug,
     setCamera,
     setPendingNoteCoords,
@@ -539,7 +542,7 @@ export default function ChronoAtlasApp() {
 
           <div
             className={`bg-white/95 dark:bg-slate-950/90 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden transition-all ${
-              layersDockOpen ? "w-56" : "w-auto"
+              layersDockOpen ? "w-60" : "w-auto"
             }`}
           >
             <button
@@ -561,39 +564,64 @@ export default function ChronoAtlasApp() {
                     const locked = isGuest && item.id !== "polities";
                     const checked = !locked && activeLayers.includes(item.id);
                     return (
-                      <label
-                        key={item.id}
-                        onClick={(e) => {
-                          if (locked) {
-                            e.preventDefault();
-                            router.push("/pro?feature=layers");
-                          }
-                        }}
-                        className={`flex items-center justify-between cursor-pointer py-0.5 ${
-                          locked ? "opacity-75 hover:opacity-100" : ""
-                        }`}
-                      >
-                        <span className="flex items-center gap-2 text-slate-800 dark:text-slate-200">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full"
-                            style={{ backgroundColor: item.dot }}
-                          />
-                          {t(lang, item.labelKey)}
-                        </span>
-                        {locked ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[9px] font-bold text-amber-700 dark:text-amber-300">
-                            <Lock className="w-2.5 h-2.5" />
-                            Pro
+                      <React.Fragment key={item.id}>
+                        <label
+                          onClick={(e) => {
+                            if (locked) {
+                              e.preventDefault();
+                              router.push("/pro?feature=layers");
+                            }
+                          }}
+                          className={`flex items-center justify-between cursor-pointer py-0.5 ${
+                            locked ? "opacity-75 hover:opacity-100" : ""
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 text-slate-800 dark:text-slate-200">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{ backgroundColor: item.dot }}
+                            />
+                            {t(lang, item.labelKey)}
                           </span>
-                        ) : (
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleLayer(item.id)}
-                            className="accent-blue-600 rounded"
-                          />
+                          {locked ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[9px] font-bold text-amber-700 dark:text-amber-300">
+                              <Lock className="w-2.5 h-2.5" />
+                              Pro
+                            </span>
+                          ) : (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleLayer(item.id)}
+                              className="accent-blue-600 rounded"
+                            />
+                          )}
+                        </label>
+                        {item.id === "culture" && !locked && checked && (
+                          <div className="ml-4 flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            {(
+                              [
+                                ["all", lang === "uz" ? "Barchasi" : "All"],
+                                ["religion", lang === "uz" ? "Dinlar" : "Religions"],
+                                ["language", lang === "uz" ? "Tillar" : "Languages"],
+                              ] as [CultureFilter, string][]
+                            ).map(([val, label]) => (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => setCultureFilter(val)}
+                                className={`flex-1 py-1 px-1.5 rounded-md text-[10px] font-semibold transition ${
+                                  cultureFilter === val
+                                    ? "bg-purple-600 text-white shadow-sm"
+                                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
                         )}
-                      </label>
+                      </React.Fragment>
                     );
                   })}
                 </div>

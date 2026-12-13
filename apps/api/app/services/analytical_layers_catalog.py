@@ -1,9 +1,14 @@
 """Curated multi-era analytical layers catalog (Battles, Campaigns, Trade, Demographics, Religion/Culture)."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from app.core.jdn import date_to_jdn
+
+_CULTURAL_JSON_PATH = Path(__file__).resolve().parents[1] / "static_data" / "cultural_layers.json"
+_CULTURAL_CACHE: list[dict[str, Any]] | None = None
 
 
 def _shift_year(y: int, delta: int) -> int:
@@ -126,33 +131,41 @@ def _demo(
     }
 
 
-def _culture(
-    cid: str,
-    category: str,
-    name_uz: str,
-    name_en: str,
-    color_hex: str,
-    start_year: int,
-    end_year: int,
-    rings: list[list[list[float]]],
-) -> dict[str, Any]:
-    closed_polys = []
-    for ring in rings:
-        r = list(ring)
-        if r[0] != r[-1]:
-            r.append(r[0])
-        closed_polys.append([r])
-    return {
-        "id": cid,
-        "category": category,
-        "name_uz": name_uz,
-        "name_en": name_en,
-        "color_hex": color_hex,
-        "start_jdn": date_to_jdn(start_year, 1, 1),
-        "end_jdn": date_to_jdn(end_year, 12, 31),
-        "dominance_level": "majority",
-        "geometry": {"type": "MultiPolygon", "coordinates": closed_polys},
-    }
+def get_curated_cultural_layers() -> list[dict[str, Any]]:
+    """Load pre-clipped coastline-accurate religion and language zones."""
+    global _CULTURAL_CACHE
+    if _CULTURAL_CACHE is not None:
+        return _CULTURAL_CACHE
+
+    if not _CULTURAL_JSON_PATH.exists():
+        _CULTURAL_CACHE = []
+        return _CULTURAL_CACHE
+
+    raw_items = json.loads(_CULTURAL_JSON_PATH.read_text(encoding="utf-8"))
+    hydrated: list[dict[str, Any]] = []
+    for item in raw_items:
+        hydrated.append(
+            {
+                "id": item["id"],
+                "category": item["category"],
+                "short_uz": item["short_uz"],
+                "short_en": item["short_en"],
+                "name_uz": item["name_uz"],
+                "name_en": item["name_en"],
+                "description_uz": item["description_uz"],
+                "description_en": item["description_en"],
+                "color_hex": item["color_hex"],
+                "start_year": item["start_year"],
+                "end_year": item["end_year"],
+                "start_jdn": date_to_jdn(int(item["start_year"]), 1, 1),
+                "end_jdn": date_to_jdn(int(item["end_year"]), 12, 31),
+                "label_point": item["label_point"],
+                "dominance_level": "majority",
+                "geometry": item["geometry"],
+            }
+        )
+    _CULTURAL_CACHE = hydrated
+    return _CULTURAL_CACHE
 
 
 def get_curated_military_events() -> list[dict[str, Any]]:
@@ -698,38 +711,4 @@ def get_curated_demographics() -> list[dict[str, Any]]:
         _demo("china", "Shanxay va Pekin (Xitoy)", "Shanghai (China)", 1949, 2026, 121.47, 31.23, 26_300_000, 1_450_000, 65.0),
         _demo("india", "Mumbay va Dehli (Hindiston)", "Mumbai (India)", 1947, 2026, 72.88, 19.07, 21_300_000, 580_000, 36.0),
         _demo("japan", "Tokio (Zamonaviy Yaponiya)", "Tokyo (Modern Japan)", 1868, 2026, 139.69, 35.69, 37_200_000, 1_900_000, 92.0),
-    ]
-
-
-def get_curated_cultural_layers() -> list[dict[str, Any]]:
-    return [
-        _culture("cult-zoroastrian", "religion", "Zardushtiylik va qadimgi Eron-Turon sivilizatsiyasi", "Zoroastrian & Ancient Iranian Cultural Sphere", "#f59e0b", -1200, 651,
-                 [[[45.0, 25.0], [45.0, 42.0], [72.0, 44.0], [72.0, 26.0]]]),
-        _culture("cult-hellenistic", "language", "Ellinistik yunon tili va madaniyati areali", "Hellenistic Greek Language & Cultural Sphere", "#38bdf8", -450, 400,
-                 [[[18.0, 35.0], [18.0, 42.0], [42.0, 42.0], [42.0, 27.0], [28.0, 29.0]]]),
-        _culture("cult-latin-roman", "language", "Lotin tili va Rim madaniyati areali", "Latin Language & Roman Cultural Sphere", "#ef4444", -200, 800,
-                 [[[-9.5, 36.0], [-9.5, 51.0], [19.0, 51.0], [19.0, 36.0]]]),
-        _culture("cult-buddhism-early", "religion", "Buddizmning Markaziy va Janubiy Osiyoda yoyilishi", "Early & Kushan Buddhist Sphere", "#eab308", -300, 900,
-                 [[[64.0, 10.0], [64.0, 42.5], [108.0, 42.5], [108.0, 10.0]]]),
-        _culture("cult-confucian", "religion", "Konfutsiylik va Xitoy iyeroglif sivilizatsiyasi", "Confucian & Sinosphere Civilization", "#e11d48", -500, 2026,
-                 [[[102.0, 20.0], [102.0, 42.0], [129.0, 42.0], [129.0, 20.0]]]),
-        _culture("cult-hinduism", "religion", "Hinduizm madaniy areali", "Hindu Cultural Sphere", "#fb923c", -500, 2026,
-                 [[[68.0, 8.0], [68.0, 32.0], [92.0, 30.0], [92.0, 8.0]]]),
-        _culture("cult-turkic-steppe", "language", "Turkiy tillar va Dashti Qipchoq areali", "Turkic Linguistic & Steppe Sphere", "#0ea5e9", 550, 2026,
-                 [[[28.0, 37.0], [28.0, 54.0], [105.0, 54.0], [105.0, 37.0]]]),
-        _culture("cult-catholic", "religion", "Katolik xristianlik areali", "Catholic Christendom", "#3b82f6", 500, 2026,
-                 [[[-10.0, 36.0], [-10.0, 58.0], [21.0, 58.0], [21.0, 36.0]]]),
-        _culture("cult-orthodox", "religion", "Pravoslav xristianlik areali", "Eastern Orthodox Sphere", "#a855f7", 500, 2026,
-                 [[[20.0, 37.0], [20.0, 62.0], [60.0, 62.0], [60.0, 37.0]]]),
-        _culture("cult-perso-tajik", "language", "Fors-tojik adabiy va madaniy areali", "Perso-Tajik Literary & Cultural Sphere", "#ec4899", 850, 2026,
-                 [[[45.0, 26.0], [45.0, 41.0], [74.0, 41.0], [74.0, 26.0]]]),
-        _culture("cult-arabic", "language", "Arab tili areali (Mashriq va Mag'rib)", "Arabic Linguistic Sphere", "#10b981", 650, 2026,
-                 [[[-16.0, 15.0], [-16.0, 37.0], [59.0, 37.0], [59.0, 13.0]]]),
-        _culture("cult-east-asia-buddhism", "religion", "Sharqiy Osiyo Buddizmi va Shinto", "East Asian Buddhism & Shinto", "#f97316", 600, 2026,
-                 [[[95.0, 10.0], [95.0, 45.0], [145.0, 45.0], [145.0, 10.0]]]),
-        _culture("cult-latin-america", "language", "Lotin Amerikasi ispan-portugal areali", "Latin American Iberian Cultural Sphere", "#14b8a6", 1520, 2026,
-                 [[[-115.0, -54.0], [-115.0, 32.0], [-34.0, 32.0], [-34.0, -54.0]]]),
-        _culture("cult-anglosphere", "language", "Ingliz tili va anglosaks madaniy areali", "Anglosphere Cultural Region", "#6366f1", 1620, 2026,
-                 [[[-130.0, 25.0], [-130.0, 65.0], [-52.0, 65.0], [-52.0, 25.0]],
-                  [[112.0, -44.0], [112.0, -10.0], [178.0, -10.0], [178.0, -44.0]]]),
     ]

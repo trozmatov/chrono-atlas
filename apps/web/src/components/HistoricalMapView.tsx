@@ -21,6 +21,7 @@ import { formatJdnLabel, type DatePrecision, type Language } from "@/lib/jdn";
 import {
   useAtlasStore,
   type CameraState,
+  type CultureFilter,
   type LayerId,
   type ProjectionMode,
   type ThemeMode,
@@ -102,6 +103,43 @@ function jdnFilter(jdn: number, extra?: ExpressionSpecification): FilterSpecific
   return base;
 }
 
+function buildCulturalLabelPoints(
+  fc?: GeoJSON.FeatureCollection | null
+): GeoJSON.FeatureCollection {
+  if (!fc || !Array.isArray(fc.features)) {
+    return { type: "FeatureCollection", features: [] };
+  }
+  const pts: GeoJSON.Feature[] = [];
+  for (const f of fc.features) {
+    const p = (f.properties || {}) as Record<string, unknown>;
+    const lng = Number(p.label_lng);
+    const lat = Number(p.label_lat);
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+    pts.push({
+      type: "Feature",
+      properties: {
+        id: p.id,
+        category: p.category,
+        short_uz: p.short_uz || p.name_uz || "",
+        short_en: p.short_en || p.name_en || "",
+        name_uz: p.name_uz || "",
+        name_en: p.name_en || "",
+        color_hex: p.color_hex || "#8b5cf6",
+        start_jdn: p.start_jdn,
+        end_jdn: p.end_jdn,
+      },
+      geometry: { type: "Point", coordinates: [lng, lat] },
+    });
+  }
+  return { type: "FeatureCollection", features: pts };
+}
+
+function formatHistoricalYear(year: number | undefined, isUz: boolean): string {
+  if (typeof year !== "number" || !Number.isFinite(year)) return "";
+  if (year < 0) return isUz ? `mil. avv. ${Math.abs(year)}` : `${Math.abs(year)} BCE`;
+  return isUz ? `${year}-yil` : `${year} CE`;
+}
+
 export function HistoricalMapView({
   instanceId,
   jdn,
@@ -124,12 +162,14 @@ export function HistoricalMapView({
 }: HistoricalMapViewProps) {
   const token = useAtlasStore((s) => s.token);
   const theme = useAtlasStore((s) => s.theme);
+  const cultureFilter = useAtlasStore((s) => s.cultureFilter);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const readyRef = useRef(false);
   const suppressMoveRef = useRef(false);
   const loadedChunkIdRef = useRef<string | null>(null);
   const activePopupRef = useRef<maplibregl.Popup | null>(null);
+  const popupOwnerLayerRef = useRef<"military" | "culture" | "trade" | "demographics" | null>(null);
 
   const bundleRef = useRef(bundle);
   bundleRef.current = bundle;
@@ -140,6 +180,7 @@ export function HistoricalMapView({
   const latestStateRef = useRef({
     jdn,
     activeLayers,
+    cultureFilter,
     lang,
     theme,
     selectedPolitySlug,
@@ -150,6 +191,7 @@ export function HistoricalMapView({
   latestStateRef.current = {
     jdn,
     activeLayers,
+    cultureFilter,
     lang,
     theme,
     selectedPolitySlug,
@@ -252,6 +294,10 @@ export function HistoricalMapView({
         data: liveBundle?.territory_labels || emptyFc,
       });
       map.addSource("cultural", { type: "geojson", data: liveBundle?.cultural_layers || emptyFc });
+      map.addSource("cultural-labels", {
+        type: "geojson",
+        data: buildCulturalLabelPoints(liveBundle?.cultural_layers),
+      });
       map.addSource("trade", { type: "geojson", data: liveBundle?.trade_routes || emptyFc });
       map.addSource("military", { type: "geojson", data: liveBundle?.military_events || emptyFc });
       map.addSource("demographics", {
@@ -262,25 +308,35 @@ export function HistoricalMapView({
       map.addSource("research-notes", { type: "geojson", data: emptyFc });
       map.addSource("admin-draw", { type: "geojson", data: emptyFc });
 
-      // 1. Cultural layer
+      // 1. Cultural layer (Religion = solid subtle border, Language = dashed border)
       map.addLayer({
         id: "culture-fill",
         type: "fill",
         source: "cultural",
         paint: {
           "fill-color": ["get", "color_hex"],
-          "fill-opacity": 0.15,
+          "fill-opacity": 0.22,
         },
       });
       map.addLayer({
-        id: "culture-outline",
+        id: "culture-outline-religion",
         type: "line",
         source: "cultural",
         paint: {
           "line-color": ["get", "color_hex"],
-          "line-width": 1.4,
-          "line-dasharray": [4, 3],
-          "line-opacity": 0.6,
+          "line-width": 1.5,
+          "line-opacity": 0.72,
+        },
+      });
+      map.addLayer({
+        id: "culture-outline-language",
+        type: "line",
+        source: "cultural",
+        paint: {
+          "line-color": ["get", "color_hex"],
+          "line-width": 1.6,
+          "line-dasharray": [4, 2.5],
+          "line-opacity": 0.78,
         },
       });
 
@@ -586,6 +642,38 @@ export function HistoricalMapView({
         },
       });
 
+      // 6b. Cultural & Linguistic Sphere Labels
+      map.addLayer({
+        id: "culture-labels",
+        type: "symbol",
+        source: "cultural-labels",
+        layout: {
+          "text-field": ["get", latestStateRef.current.lang === "uz" ? "short_uz" : "short_en"],
+          "text-font": ["Open Sans Regular"],
+          "text-size": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            1.5,
+            10.5,
+            4,
+            13.5,
+            7,
+            16,
+          ],
+          "text-max-width": 11,
+          "text-padding": 8,
+          "text-allow-overlap": false,
+          "text-letter-spacing": 0.02,
+        },
+        paint: {
+          "text-color": "#1e293b",
+          "text-halo-color": "#f8fafc",
+          "text-halo-width": 2.0,
+          "text-halo-blur": 0.3,
+        },
+      });
+
       // 7. Researcher Geo-Notes Pins
       map.addLayer({
         id: "notes-pins",
@@ -643,6 +731,7 @@ export function HistoricalMapView({
           "demographics-circles",
           "trade-lines",
           "polities-fill",
+          "culture-fill",
         ],
       });
       map.getCanvas().style.cursor = hoverHits.length > 0 ? "pointer" : "";
@@ -682,6 +771,7 @@ export function HistoricalMapView({
           // ignore
         }
         activePopupRef.current?.remove();
+        popupOwnerLayerRef.current = "military";
         activePopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "310px" })
           .setLngLat(e.lngLat)
           .setHTML(
@@ -708,6 +798,7 @@ export function HistoricalMapView({
             ? cp.outcome_uz || cp.outcome_en || ""
             : cp.outcome_en || cp.outcome_uz || "";
         activePopupRef.current?.remove();
+        popupOwnerLayerRef.current = "military";
         activePopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "300px" })
           .setLngLat(e.lngLat)
           .setHTML(
@@ -730,7 +821,9 @@ export function HistoricalMapView({
         const popVal = Number(dp.population_est || 0).toLocaleString();
         const gdpVal = Number(dp.gdp_millions || 0).toLocaleString();
         const urbVal = dp.urbanization_rate ?? 0;
-        new maplibregl.Popup({ closeButton: true, maxWidth: "280px" })
+        activePopupRef.current?.remove();
+        popupOwnerLayerRef.current = "demographics";
+        activePopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "280px" })
           .setLngLat(e.lngLat)
           .setHTML(
             `<div style="color:#0f172a;font-size:12px;line-height:1.45">
@@ -762,7 +855,9 @@ export function HistoricalMapView({
             : isUz
             ? "Quruqlik yo'li"
             : "Overland Route";
-        new maplibregl.Popup({ closeButton: true, maxWidth: "300px" })
+        activePopupRef.current?.remove();
+        popupOwnerLayerRef.current = "trade";
+        activePopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "300px" })
           .setLngLat(e.lngLat)
           .setHTML(
             `<div style="color:#0f172a;font-size:12px;line-height:1.45">
@@ -783,6 +878,66 @@ export function HistoricalMapView({
         if (slug) selectPolityRef.current(String(slug));
       } else if (emptyClickRef.current) {
         emptyClickRef.current();
+      }
+
+      const cultureFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["culture-fill"],
+      });
+      if (cultureFeatures.length > 0) {
+        const seen = new Set<string>();
+        const uniqueZones = cultureFeatures.filter((cf) => {
+          const cid = String(cf.properties?.id || "");
+          if (!cid || seen.has(cid)) return false;
+          seen.add(cid);
+          return true;
+        });
+        if (uniqueZones.length > 0) {
+          const isUz = latestStateRef.current.lang === "uz";
+          const cardsHtml = uniqueZones
+            .map((cf) => {
+              const cp = cf.properties || {};
+              const isRel = cp.category === "religion";
+              const badge = isRel
+                ? isUz
+                  ? "🕌 Din"
+                  : "Religion"
+                : isUz
+                ? "🗣️ Til areali"
+                : "Language";
+              const title = isUz ? cp.name_uz || cp.name_en : cp.name_en || cp.name_uz;
+              const desc = isUz
+                ? cp.description_uz || cp.description_en || ""
+                : cp.description_en || cp.description_uz || "";
+              const startStr = formatHistoricalYear(Number(cp.start_year), isUz);
+              const endStr = formatHistoricalYear(Number(cp.end_year), isUz);
+              const spanStr = startStr && endStr ? `${startStr} – ${endStr}` : "";
+              const colorHex = String(cp.color_hex || "#8b5cf6");
+              return `<div style="padding:5px 0;border-bottom:1px solid #e2e8f0">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:2px">
+                  <span style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:${colorHex}22;color:${colorHex}">${badge}</span>
+                  ${spanStr ? `<span style="font-size:10px;color:#64748b">${spanStr}</span>` : ""}
+                </div>
+                <div style="font-weight:700;color:#0f172a;font-size:12px">${title}</div>
+                ${desc ? `<div style="color:#475569;font-size:11px;margin-top:2px">${desc}</div>` : ""}
+              </div>`;
+            })
+            .join("");
+          activePopupRef.current?.remove();
+          popupOwnerLayerRef.current = "culture";
+          activePopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "330px" })
+            .setLngLat(e.lngLat)
+            .setHTML(
+              `<div style="color:#0f172a;font-size:12px;line-height:1.4;max-height:260px;overflow-y:auto">${cardsHtml}</div>`
+            )
+            .addTo(map);
+          return;
+        }
+      }
+
+      if (features.length === 0) {
+        activePopupRef.current?.remove();
+        activePopupRef.current = null;
+        popupOwnerLayerRef.current = null;
       }
     });
 
@@ -835,6 +990,14 @@ export function HistoricalMapView({
       map.setPaintProperty("polity-labels", "text-color", p.labelText);
       map.setPaintProperty("polity-labels", "text-halo-color", p.labelHalo);
     }
+    if (map.getLayer("culture-labels")) {
+      map.setPaintProperty(
+        "culture-labels",
+        "text-color",
+        activeTheme === "light" ? "#1e1b4b" : "#e2e8f0"
+      );
+      map.setPaintProperty("culture-labels", "text-halo-color", p.labelHalo);
+    }
     if (map.getLayer("military-battle-labels")) {
       map.setPaintProperty(
         "military-battle-labels",
@@ -867,6 +1030,16 @@ export function HistoricalMapView({
     const showTrade = cur.activeLayers.includes("trade");
     const showDemo = cur.activeLayers.includes("demographics");
     const showCulture = cur.activeLayers.includes("culture");
+    const cFilter: CultureFilter = cur.cultureFilter || "all";
+
+    if (
+      popupOwnerLayerRef.current &&
+      !cur.activeLayers.includes(popupOwnerLayerRef.current)
+    ) {
+      activePopupRef.current?.remove();
+      activePopupRef.current = null;
+      popupOwnerLayerRef.current = null;
+    }
 
     const setVis = (id: string, visible: boolean) => {
       if (map.getLayer(id)) {
@@ -889,7 +1062,15 @@ export function HistoricalMapView({
     setVis("trade-lines", showTrade);
     setVis("demographics-circles", showDemo);
     setVis("culture-fill", showCulture);
-    setVis("culture-outline", showCulture);
+    setVis(
+      "culture-outline-religion",
+      showCulture && (cFilter === "all" || cFilter === "religion")
+    );
+    setVis(
+      "culture-outline-language",
+      showCulture && (cFilter === "all" || cFilter === "language")
+    );
+    setVis("culture-labels", showCulture);
 
     // 60 FPS GPU JDN Filters
     map.setFilter("polities-fill", jdnFilter(cur.jdn));
@@ -911,8 +1092,12 @@ export function HistoricalMapView({
     );
     map.setFilter("polity-labels", jdnFilter(cur.jdn));
 
-    map.setFilter("culture-fill", jdnFilter(cur.jdn));
-    map.setFilter("culture-outline", jdnFilter(cur.jdn));
+    const cultureExtra: ExpressionSpecification | undefined =
+      cFilter === "all" ? undefined : ["==", ["get", "category"], cFilter];
+    map.setFilter("culture-fill", jdnFilter(cur.jdn, cultureExtra));
+    map.setFilter("culture-outline-religion", jdnFilter(cur.jdn, ["==", ["get", "category"], "religion"]));
+    map.setFilter("culture-outline-language", jdnFilter(cur.jdn, ["==", ["get", "category"], "language"]));
+    map.setFilter("culture-labels", jdnFilter(cur.jdn, cultureExtra));
     map.setFilter("trade-lines", jdnFilter(cur.jdn));
     map.setFilter("demographics-circles", jdnFilter(cur.jdn));
     map.setFilter(
@@ -932,6 +1117,12 @@ export function HistoricalMapView({
       map.setLayoutProperty("polity-labels", "text-field", [
         "get",
         cur.lang === "uz" ? "name_uz" : "name_en",
+      ]);
+    }
+    if (map.getLayer("culture-labels")) {
+      map.setLayoutProperty("culture-labels", "text-field", [
+        "get",
+        cur.lang === "uz" ? "short_uz" : "short_en",
       ]);
     }
     if (map.getLayer("military-battle-labels")) {
@@ -965,6 +1156,9 @@ export function HistoricalMapView({
     if (!map || !readyRef.current) return;
 
     (map.getSource("cultural") as GeoJSONSource | undefined)?.setData(bundle.cultural_layers);
+    (map.getSource("cultural-labels") as GeoJSONSource | undefined)?.setData(
+      buildCulturalLabelPoints(bundle.cultural_layers)
+    );
     (map.getSource("trade") as GeoJSONSource | undefined)?.setData(bundle.trade_routes);
     (map.getSource("military") as GeoJSONSource | undefined)?.setData(bundle.military_events);
     (map.getSource("demographics") as GeoJSONSource | undefined)?.setData(
@@ -990,7 +1184,7 @@ export function HistoricalMapView({
     void ensureEpochChunkForMap(map, jdn);
     applyFiltersAndVisibility(map);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jdn, activeLayers, lang, selectedPolitySlug]);
+  }, [jdn, activeLayers, cultureFilter, lang, selectedPolitySlug]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1026,6 +1220,7 @@ export function HistoricalMapView({
     }
 
     activePopupRef.current?.remove();
+    popupOwnerLayerRef.current = "military";
     activePopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "320px" })
       .setLngLat([ev.lng, ev.lat])
       .setHTML(

@@ -262,7 +262,10 @@ export function InspectorDrawer({ politiesMeta, diffResult }: InspectorDrawerPro
   };
 
   return (
-    <aside className="absolute top-3 right-3 bottom-3 w-[370px] max-w-[calc(100vw-1.5rem)] z-30 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700/80 shadow-2xl flex flex-col overflow-hidden transition-all">
+    <aside className="absolute inset-x-2 bottom-2 top-auto max-h-[72dvh] md:max-h-none md:top-3 md:right-3 md:bottom-3 md:left-auto md:w-[370px] z-30 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700/80 shadow-2xl flex flex-col overflow-hidden transition-all">
+      <div className="md:hidden flex justify-center pt-1.5 bg-slate-50/80 dark:bg-slate-950/60 shrink-0">
+        <span className="w-9 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+      </div>
       {/* Floating Pop-up Close Bar */}
       <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-200/90 dark:border-slate-800 shrink-0 bg-slate-50/80 dark:bg-slate-950/60">
         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 truncate">

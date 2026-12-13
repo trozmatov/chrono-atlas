@@ -24,7 +24,7 @@ import {
   type FocusedMilitaryEvent,
 } from "@/components/HistoricalMapView";
 import { InspectorDrawer, type SpatialDiffResult } from "@/components/InspectorDrawer";
-import { LeftToolRail } from "@/components/LeftToolRail";
+import { LeftToolRail, MobileBottomNav } from "@/components/LeftToolRail";
 import { LoginModal } from "@/components/LoginModal";
 import { TimelineScrubber } from "@/components/TimelineScrubber";
 import { WorkspaceModal, type SavedNote } from "@/components/WorkspaceModal";
@@ -242,14 +242,14 @@ export default function ChronoAtlasApp() {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
+    <div className="h-[100dvh] w-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
       {/* Compact 48px Top Camera & Comparison Command Bar */}
-      <header className="h-12 shrink-0 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-3 flex items-center justify-between gap-2 z-30 shadow-sm overflow-x-auto">
-        <div className="flex items-center gap-2 shrink-0 lg:w-44">
+      <header className="h-12 shrink-0 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-2 sm:px-3 flex items-center justify-between gap-2 z-30 shadow-sm overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 lg:w-44">
           <div className="w-7 h-7 rounded-lg bg-blue-600/15 border border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400">
             <Compass className="w-4 h-4" />
           </div>
-          <span className="font-bold text-sm tracking-tight">{t(lang, "appTitle")}</span>
+          <span className="font-bold text-xs sm:text-sm tracking-tight">{t(lang, "appTitle")}</span>
           {isGuest ? (
             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40 font-bold">
               DEMO
@@ -262,20 +262,21 @@ export default function ChronoAtlasApp() {
         </div>
 
         {/* Center Mode Switchers: 2D/3D Globe + Comparison Suite */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* 2D Vector <-> 3D Globe */}
           <div className="flex items-center bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg p-0.5">
             <button
               type="button"
               onClick={() => setProjectionMode("mercator")}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
+              className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-medium whitespace-nowrap transition ${
                 projectionMode === "mercator"
                   ? "bg-blue-600 text-white shadow-sm"
                   : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <MapIcon className="w-3.5 h-3.5" />
-              <span>{t(lang, "projection2D")}</span>
+              <span className="hidden sm:inline">{t(lang, "projection2D")}</span>
+              <span className="sm:hidden">2D</span>
             </button>
             <button
               type="button"
@@ -285,14 +286,15 @@ export default function ChronoAtlasApp() {
                   setPrimaryJdn(dateToJdn(DEMO_GLOBE_YEAR, 7, 20));
                 }
               }}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
+              className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-medium whitespace-nowrap transition ${
                 projectionMode === "globe"
                   ? "bg-blue-600 text-white shadow-sm"
                   : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <Globe2 className="w-3.5 h-3.5" />
-              <span>{t(lang, "projection3D")}</span>
+              <span className="hidden sm:inline">{t(lang, "projection3D")}</span>
+              <span className="sm:hidden">3D</span>
               {isGuest && (
                 <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold">
                   1402
@@ -323,7 +325,7 @@ export default function ChronoAtlasApp() {
                     }
                     setCompareMode(mode);
                   }}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                  className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-medium whitespace-nowrap transition ${
                     compareMode === mode
                       ? "bg-amber-600 text-white shadow-sm"
                       : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -385,64 +387,73 @@ export default function ChronoAtlasApp() {
 
         {/* Map Canvas & Floating Drawers */}
         <div className="flex-1 relative min-w-0 h-full overflow-hidden">
-          {/* Top-Left Floating Analytical Layers Popover */}
+          {/* Top-Left Pin Note / Admin GIS banners */}
+          {(pinNoteMode || adminDrawMode) && (
+            <div
+              className={`absolute left-3 z-20 flex flex-col gap-2 ${
+                compareMode === "none" ? "top-3" : "top-20"
+              }`}
+            >
+              {pinNoteMode && (
+                <div className="px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-bold shadow-lg">
+                  📍 {t(lang, "pinNoteActive")}
+                </div>
+              )}
+
+              {adminDrawMode && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-white/95 dark:bg-blue-950/95 border border-blue-500 text-xs space-y-2 shadow-xl">
+                  <div className="font-bold text-blue-700 dark:text-blue-200">
+                    ✏️ GIS Poligon Chizish: {adminVertices.length} nuqta
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdminDrawMode(false);
+                        setAdminOpen(true);
+                      }}
+                      className="px-3 py-1 rounded bg-emerald-600 text-white font-semibold"
+                    >
+                      Yakunlash & Saqlash
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAdminDrawMode(false)}
+                      className="px-2.5 py-1 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                    >
+                      Bekor qilish
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Analytical Layers Popover (Bottom sheet on mobile, Top-Left floating on desktop) */}
           <div
-            className={`absolute left-3 z-20 flex flex-col gap-2 ${
-              compareMode === "none" ? "top-3" : "top-20"
-            }`}
+            className={`absolute inset-x-2 bottom-2 top-auto z-30 md:inset-auto md:left-3 md:z-20 ${
+              compareMode === "none" ? "md:top-3" : "md:top-20"
+            } ${layersDockOpen ? "pointer-events-auto" : "pointer-events-none"}`}
           >
-          {pinNoteMode && (
-            <div className="px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-bold shadow-lg">
-              📍 {t(lang, "pinNoteActive")}
-            </div>
-          )}
-
-          {adminDrawMode && (
-            <div className="px-3.5 py-2.5 rounded-xl bg-white/95 dark:bg-blue-950/95 border border-blue-500 text-xs space-y-2 shadow-xl">
-              <div className="font-bold text-blue-700 dark:text-blue-200">
-                ✏️ GIS Poligon Chizish: {adminVertices.length} nuqta
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAdminDrawMode(false);
-                    setAdminOpen(true);
-                  }}
-                  className="px-3 py-1 rounded bg-emerald-600 text-white font-semibold"
-                >
-                  Yakunlash & Saqlash
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAdminDrawMode(false)}
-                  className="px-2.5 py-1 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                >
-                  Bekor qilish
-                </button>
-              </div>
-            </div>
-          )}
-
-          <AnalyticalLayersPanel
-            open={layersDockOpen}
-            onToggleOpen={() => setLayersDockOpen((o) => !o)}
-            lang={lang}
-            isGuest={isGuest}
-            jdn={primaryJdn}
-            bundle={bundle}
-            activeLayers={activeLayers}
-            cultureFilter={cultureFilter}
-            onToggleLayer={toggleLayer}
-            onSetActiveLayers={setActiveLayers}
-            onSetCultureFilter={setCultureFilter}
-            onOpenBattles={() => {
-              setLayersDockOpen(false);
-              setBattlesOpen(true);
-            }}
-            onLockedClick={() => router.push("/pro?feature=layers")}
-          />
-        </div>
+            <AnalyticalLayersPanel
+              open={layersDockOpen}
+              onToggleOpen={() => setLayersDockOpen((o) => !o)}
+              lang={lang}
+              isGuest={isGuest}
+              jdn={primaryJdn}
+              bundle={bundle}
+              activeLayers={activeLayers}
+              cultureFilter={cultureFilter}
+              onToggleLayer={toggleLayer}
+              onSetActiveLayers={setActiveLayers}
+              onSetCultureFilter={setCultureFilter}
+              onOpenBattles={() => {
+                setLayersDockOpen(false);
+                setBattlesOpen(true);
+              }}
+              onLockedClick={() => router.push("/pro?feature=layers")}
+            />
+          </div>
 
         {/* Center Map Canvas Container */}
         <div className="flex-1 relative min-w-0 h-full">
@@ -456,7 +467,7 @@ export default function ChronoAtlasApp() {
             </Link>
           )}
           {compareMode === "split" ? (
-            <div className="w-full h-full grid grid-cols-2 divide-x-2 divide-amber-500/70">
+            <div className="w-full h-full grid grid-cols-1 grid-rows-2 divide-y-2 md:grid-cols-2 md:grid-rows-1 md:divide-y-0 md:divide-x-2 divide-amber-500/70">
               <HistoricalMapView
                 instanceId="split-left"
                 jdn={compareJdn}
@@ -591,6 +602,46 @@ export default function ChronoAtlasApp() {
         <TimelineScrubber />
         </div>
       </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <MobileBottomNav
+        lang={lang}
+        theme={theme}
+        isGuest={isGuest}
+        userRole={user?.role}
+        userName={user?.full_name}
+        activeLayerCount={
+          isGuest
+            ? activeLayers.filter((id) => id === "polities").length
+            : activeLayers.length
+        }
+        layersOpen={layersDockOpen}
+        battlesOpen={battlesOpen}
+        onToggleLayers={() => {
+          setBattlesOpen(false);
+          setLayersDockOpen((o) => !o);
+        }}
+        onToggleBattles={() => {
+          if (isGuest) {
+            router.push("/pro?feature=layers");
+            return;
+          }
+          setLayersDockOpen(false);
+          setBattlesOpen((o) => !o);
+        }}
+        onOpenWorkspace={() => {
+          if (isGuest) {
+            router.push("/pro?feature=workspace");
+            return;
+          }
+          setWorkspaceOpen(true);
+        }}
+        onOpenAdmin={() => setAdminOpen(true)}
+        onToggleTheme={toggleTheme}
+        onToggleLang={() => setLang(lang === "uz" ? "en" : "uz")}
+        onOpenLogin={() => setLoginOpen(true)}
+        onLogout={logout}
+      />
 
       {/* Researcher Workspace & Export Modal */}
       {!isGuest && (

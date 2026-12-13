@@ -71,3 +71,11 @@ body {
     transform: translate3d(-8px, -84vh, 0) scale(0.9);
   }
 }
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

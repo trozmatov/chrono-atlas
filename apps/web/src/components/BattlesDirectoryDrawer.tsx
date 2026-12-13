@@ -146,7 +146,10 @@ export function BattlesDirectoryDrawer({
   const isUz = lang === "uz";
 
   return (
-    <aside className="absolute top-3 left-3 bottom-3 w-[370px] max-w-[calc(100vw-1.5rem)] z-30 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700/80 shadow-2xl flex flex-col overflow-hidden">
+    <aside className="absolute inset-x-2 bottom-2 top-auto h-[72dvh] md:h-auto md:top-3 md:left-3 md:bottom-3 md:right-auto md:w-[370px] z-30 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700/80 shadow-2xl flex flex-col overflow-hidden">
+      <div className="md:hidden flex justify-center pt-1.5 bg-slate-50/90 dark:bg-slate-950/70 shrink-0">
+        <span className="w-9 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+      </div>
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 shrink-0">
         <div className="flex items-center gap-2 min-w-0">

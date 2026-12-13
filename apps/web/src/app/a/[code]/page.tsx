@@ -481,7 +481,7 @@ export default function StudentAssignmentPage() {
   // ---------------- LOADING / NOT FOUND ----------------
   if (loadingInfo) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center gap-2.5">
+      <div className="min-h-[100dvh] bg-slate-950 text-slate-300 flex items-center justify-center gap-2.5">
         <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
         <span>Topshiriq yuklanmoqda...</span>
       </div>
@@ -490,7 +490,7 @@ export default function StudentAssignmentPage() {
 
   if (loadError || !info) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-slate-950 text-white flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center space-y-4">
           <XCircle className="w-14 h-14 text-red-400 mx-auto" />
           <h1 className="text-2xl font-black">Topshiriq topilmadi</h1>
@@ -506,7 +506,7 @@ export default function StudentAssignmentPage() {
   if (!attempt) {
     const blocked = info.is_closed || info.is_expired;
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-5">
+      <div className="min-h-[100dvh] bg-slate-950 text-white flex flex-col items-center justify-center p-5">
         <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-7 shadow-2xl space-y-5">
           <div className="text-center space-y-2">
             <div className="w-14 h-14 rounded-2xl bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 mx-auto">
@@ -625,7 +625,7 @@ export default function StudentAssignmentPage() {
         ? "O'qituvchi tomonidan yakunlandi"
         : null;
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-5 relative overflow-hidden">
+      <div className="min-h-[100dvh] bg-slate-950 text-white flex flex-col items-center justify-center p-5 relative overflow-hidden">
         <ConfettiOverlay active={celebrate} />
 
         <div className="relative z-10 w-full max-w-lg bg-slate-900/95 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 text-center">
@@ -781,7 +781,7 @@ export default function StudentAssignmentPage() {
   // ---------------- PAUSED (ANTI-CHEAT COVER) ----------------
   if (attempt.status === "paused") {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-5 relative">
+      <div className="min-h-[100dvh] bg-slate-950 text-white flex flex-col items-center justify-center p-5 relative">
         <div className="w-full max-w-md bg-slate-900/95 border border-slate-800 rounded-3xl p-6 sm:p-7 shadow-2xl space-y-5 text-center">
           <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 mx-auto">
             <Pause className="w-8 h-8" />
@@ -1119,7 +1119,7 @@ export default function StudentAssignmentPage() {
         )}
 
         {/* Optional Countdown Progress Bar or Next Prompt Footer */}
-        <footer className="shrink-0 px-4 py-2.5 z-20">
+        <footer className="shrink-0 px-3 sm:px-4 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] z-20">
           {timeLimit > 0 && !feedback ? (
             <div className="h-7 w-full rounded-full bg-slate-800 border border-slate-700/80 overflow-hidden relative flex items-center">
               <div

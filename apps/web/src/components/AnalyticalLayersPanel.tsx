@@ -247,7 +247,10 @@ export function AnalyticalLayersPanel({
   if (!open) return null;
 
   return (
-    <div className="w-72 bg-white/95 dark:bg-slate-950/92 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+    <div className="w-full md:w-72 bg-white/95 dark:bg-slate-950/92 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+      <div className="md:hidden flex justify-center pt-1.5 bg-slate-50/80 dark:bg-slate-900/60">
+        <span className="w-9 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+      </div>
       {/* Header bar */}
       <div className="flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 bg-slate-50/80 dark:bg-slate-900/60">
         <span className="flex items-center gap-2">
@@ -267,7 +270,7 @@ export function AnalyticalLayersPanel({
         </button>
       </div>
 
-      <div className="p-2.5 pt-2 border-t border-slate-200 dark:border-slate-800/80 space-y-2.5 max-h-[calc(100vh-140px)] overflow-y-auto">
+      <div className="p-2.5 pt-2 border-t border-slate-200 dark:border-slate-800/80 space-y-2.5 max-h-[60dvh] md:max-h-[calc(100vh-140px)] overflow-y-auto">
           {/* 1-Click Presets */}
           <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800">
             {PRESETS.map((preset) => {

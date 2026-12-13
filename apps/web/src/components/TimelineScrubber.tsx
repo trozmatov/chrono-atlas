@@ -171,12 +171,12 @@ export function TimelineScrubber() {
   };
 
   return (
-    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 w-[min(760px,calc(100vw-2rem))] pointer-events-auto">
-      <div className="bg-white/95 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700/80 rounded-2xl shadow-2xl px-4 py-2.5 flex flex-col gap-2 transition-all">
+    <div className="absolute bottom-2 sm:bottom-3 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-1rem)] sm:w-[calc(100%-1.5rem)] max-w-[660px] pointer-events-auto">
+      <div className="bg-white/95 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700/80 rounded-2xl shadow-2xl px-2.5 py-2 sm:px-4 sm:py-2.5 flex flex-col gap-1.5 sm:gap-2 transition-all">
         {/* Top Row: Centered Playback + Editable Year + Step Granularity + Minimize */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2">
           {/* Left: Comparison A/B selector when in compare mode, or subtle spacer for centering */}
-          <div className="flex items-center gap-1 min-w-[72px]">
+          <div className="flex items-center gap-1 min-w-0 sm:min-w-[72px]">
             {compareMode !== "none" ? (
               <div className="flex items-center bg-slate-100 dark:bg-slate-950 border border-amber-500/50 rounded-lg p-0.5">
                 <button
@@ -278,7 +278,7 @@ export function TimelineScrubber() {
                     ? "Aniq yil kiritish uchun bosing"
                     : "Click to type an exact year"
                 }
-                className="min-w-[118px] px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-950 hover:bg-blue-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white transition"
+                className="min-w-[96px] sm:min-w-[118px] px-2 sm:px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-950 hover:bg-blue-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white transition"
               >
                 {formatJdnLabel(activeJdn, lang, datePrecision)}
               </button>
@@ -352,7 +352,7 @@ export function TimelineScrubber() {
               </span>
             </div>
 
-            <div className="flex items-center justify-center gap-1.5 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap sm:justify-center pb-0.5">
               {HISTORICAL_EPOCHS.map((ep) => {
                 const isCurrent =
                   activeParts.year >= ep.startYear && activeParts.year <= ep.endYear;
@@ -385,7 +385,7 @@ export function TimelineScrubber() {
                         : Math.round((ep.startYear + ep.endYear) / 2);
                       handleSliderChange(targetYr);
                     }}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition inline-flex items-center gap-1 ${
+                    className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium border transition inline-flex items-center gap-1 ${
                       isCurrent
                         ? "bg-blue-600 text-white border-blue-600 shadow-sm"
                         : !eraAllowed
@@ -398,6 +398,27 @@ export function TimelineScrubber() {
                   </button>
                 );
               })}
+            </div>
+
+            <div className="flex sm:hidden items-center justify-center gap-1">
+              {(["100y", "10y", "1y", "1m", "1d"] as StepUnit[]).map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  onClick={() => {
+                    setStepUnit(u);
+                    const p: DatePrecision = u === "1d" ? "day" : u === "1m" ? "month" : "year";
+                    setDatePrecision(p);
+                  }}
+                  className={`px-2 py-0.5 text-[10px] font-semibold rounded border transition ${
+                    stepUnit === u
+                      ? "bg-blue-600 text-white border-blue-600"
+                      : "bg-slate-100 dark:bg-slate-950 border-slate-300/80 dark:border-slate-800 text-slate-600 dark:text-slate-400"
+                  }`}
+                >
+                  {u}
+                </button>
+              ))}
             </div>
           </>
         )}

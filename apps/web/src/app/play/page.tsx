@@ -680,7 +680,7 @@ function StudentPlayInner() {
   // ---------------- JOIN SCREEN ----------------
   if (!connectedSession || !playerState) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-5">
+      <div className="min-h-[100dvh] bg-slate-950 text-white flex flex-col items-center justify-center p-5">
         <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-5">
           <div className="text-center space-y-2">
             <div className="w-14 h-14 rounded-2xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 mx-auto">
@@ -749,7 +749,7 @@ function StudentPlayInner() {
   // ---------------- WAITING LOBBY ----------------
   if (playerState.phase === "lobby") {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center space-y-5">
+      <div className="min-h-[100dvh] bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center space-y-5">
         <div className="w-20 h-20 rounded-full bg-emerald-600/20 border-2 border-emerald-400 flex items-center justify-center text-emerald-400 animate-pulse">
           <CheckCircle2 className="w-10 h-10" />
         </div>
@@ -806,7 +806,7 @@ function StudentPlayInner() {
       <div className="h-[100dvh] w-screen bg-slate-950 text-white flex flex-col items-center overflow-hidden">
         <div className="w-full max-w-[540px] h-full flex flex-col bg-slate-950 sm:bg-slate-900/40 sm:border-x sm:border-slate-800/80 overflow-hidden">
           {/* 1. Top Navigation Bar */}
-          <div className="shrink-0 flex items-center justify-between gap-2 px-4 pt-3 pb-1.5 z-20">
+          <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 pt-2.5 sm:pt-3 pb-1.5 z-20">
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -815,7 +815,7 @@ function StudentPlayInner() {
                 className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-bold text-slate-300 transition"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden xs:inline">Chiqish</span>
+                <span className="hidden sm:inline">Chiqish</span>
               </button>
               <span className="text-xs font-black text-slate-300">
                 {(playerState.question_index ?? 0) + 1} / {playerState.total_questions}
@@ -883,7 +883,7 @@ function StudentPlayInner() {
           </div>
 
           {/* 2. Centered Question Header or Reveal Result Banner */}
-          <div className="shrink-0 px-4 pb-2 z-20">
+          <div className="shrink-0 px-3 sm:px-4 pb-2 z-20">
             {!isReveal ? (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl px-4 py-2 text-center shadow-lg">
                 <div className="text-[10px] uppercase tracking-[0.18em] text-indigo-300 font-bold">
@@ -939,7 +939,7 @@ function StudentPlayInner() {
           </div>
 
           {/* 3. Framed Interactive Map Card (or Lightweight Smartboard Mode) */}
-          <div className="flex-1 min-h-[160px] px-4 py-1 flex flex-col">
+          <div className="flex-1 min-h-[150px] px-3 sm:px-4 py-1 flex flex-col">
             {hideMap ? (
               <div className="flex-1 w-full rounded-2xl border-2 border-dashed border-slate-800 bg-slate-900/60 flex flex-col items-center justify-center p-4 text-center gap-2">
                 <MapIcon className="w-8 h-8 text-indigo-400/70" />
@@ -998,7 +998,7 @@ function StudentPlayInner() {
           </div>
 
           {/* 4. Signature Kahoot 2x2 Answer Tiles (Persistent across submit & reveal) */}
-          <div className="shrink-0 px-4 pt-2 pb-2 z-20">
+          <div className="shrink-0 px-3 sm:px-4 pt-2 pb-2 z-20">
             <div className="grid grid-cols-2 gap-2.5">
               {options.map((letter) => {
                 const st = OPTION_STYLE[letter];
@@ -1032,7 +1032,7 @@ function StudentPlayInner() {
                     type="button"
                     disabled={isReveal || Boolean(submitted)}
                     onClick={() => submitChoice(letter)}
-                    className={`relative h-[72px] sm:h-[82px] rounded-2xl border-b-[5px] ${st.bg} ${st.border} flex items-center justify-center text-white shadow-lg transition-all ${tileStateClass}`}
+                    className={`relative h-[64px] sm:h-[82px] rounded-2xl border-b-[5px] ${st.bg} ${st.border} flex items-center justify-center text-white shadow-lg transition-all ${tileStateClass}`}
                   >
                     {/* Top-left Kahoot shape icon */}
                     <span className="absolute top-2 left-2.5 text-sm sm:text-base opacity-95 leading-none">
@@ -1061,7 +1061,7 @@ function StudentPlayInner() {
           </div>
 
           {/* 5. Full-Width Animated Kahoot Countdown Bar */}
-          <div className="shrink-0 px-4 pb-2 z-20">
+          <div className="shrink-0 px-3 sm:px-4 pb-2 z-20">
             {!isReveal ? (
               <div className="h-7 w-full rounded-full bg-slate-800 border border-slate-700/80 overflow-hidden relative flex items-center">
                 <div
@@ -1086,7 +1086,7 @@ function StudentPlayInner() {
           </div>
 
           {/* 6. Bottom Player Status Footer (Name + Dark Score Pill) */}
-          <footer className="shrink-0 bg-slate-900 border-t border-slate-800 px-4 py-2.5 flex items-center justify-between gap-3 z-20">
+          <footer className="shrink-0 bg-slate-900 border-t border-slate-800 px-3 sm:px-4 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] flex items-center justify-between gap-3 z-20">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-full bg-indigo-600/30 border border-indigo-400/50 flex items-center justify-center text-xs font-black text-indigo-200 shrink-0 uppercase">
                 {connectedSession.name.charAt(0)}
@@ -1108,7 +1108,7 @@ function StudentPlayInner() {
   // ---------------- LEADERBOARD PHASE ----------------
   if (playerState.phase === "leaderboard") {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center space-y-5">
+      <div className="min-h-[100dvh] bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center space-y-5">
         <div className="w-full max-w-xs bg-slate-900/90 border border-slate-700 rounded-3xl p-5 space-y-3">
           <div className="text-sm text-slate-400">{connectedSession.name}</div>
           <div className="text-4xl font-black text-indigo-300">{playerState.score ?? 0} ball</div>
@@ -1132,7 +1132,7 @@ function StudentPlayInner() {
   // ---------------- FINAL PODIUM RANK SCREEN ----------------
   const rank = playerState.rank ?? 1;
   return (
-    <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center space-y-5 relative overflow-hidden">
+    <div className="min-h-[100dvh] bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center space-y-5 relative overflow-hidden">
       <ConfettiOverlay active={rank <= 3} />
 
       <div className="relative z-10 w-full max-w-sm flex flex-col items-center space-y-5">
@@ -1205,7 +1205,7 @@ export default function StudentPlayPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-950 text-slate-400 flex items-center justify-center">
+        <div className="min-h-[100dvh] bg-slate-950 text-slate-400 flex items-center justify-center">
           Yuklanmoqda...
         </div>
       }

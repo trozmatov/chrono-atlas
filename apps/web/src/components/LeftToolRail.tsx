@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Bookmark,
@@ -10,6 +10,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Menu,
   Moon,
   ShieldAlert,
   Sun,
@@ -79,7 +80,7 @@ export function LeftToolRail({
   const canAdmin = !isGuest && (userRole === "admin" || userRole === "curator");
 
   return (
-    <aside className="w-14 shrink-0 bg-white/95 dark:bg-slate-900/95 border-r border-slate-200 dark:border-slate-800 flex flex-col items-center py-2.5 justify-between z-30 select-none">
+    <aside className="hidden md:flex w-14 shrink-0 bg-white/95 dark:bg-slate-900/95 border-r border-slate-200 dark:border-slate-800 flex-col items-center py-2.5 justify-between z-30 select-none">
       {/* Top Section: Feature Modules */}
       <div className="flex flex-col items-center gap-2">
         <RailTooltip label={t(lang, "layersTitle")}>
@@ -242,5 +243,238 @@ export function LeftToolRail({
         )}
       </div>
     </aside>
+  );
+}
+
+export function MobileBottomNav({
+  lang,
+  theme,
+  isGuest,
+  userRole,
+  userName,
+  activeLayerCount,
+  layersOpen,
+  battlesOpen,
+  onToggleLayers,
+  onToggleBattles,
+  onOpenWorkspace,
+  onOpenAdmin,
+  onToggleTheme,
+  onToggleLang,
+  onOpenLogin,
+  onLogout,
+}: LeftToolRailProps) {
+  const isUz = lang === "uz";
+  const canAdmin = !isGuest && (userRole === "admin" || userRole === "curator");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  return (
+    <nav className="flex md:hidden shrink-0 bg-white/95 dark:bg-slate-900/95 border-t border-slate-200 dark:border-slate-800 px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] items-center justify-around z-30 relative select-none">
+      <button
+        type="button"
+        onClick={() => {
+          setMenuOpen(false);
+          onToggleLayers();
+        }}
+        className={`relative flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl transition ${
+          layersOpen
+            ? "bg-blue-600/12 text-blue-600 dark:text-blue-400"
+            : "text-slate-600 dark:text-slate-300"
+        }`}
+      >
+        <div className="relative">
+          <Layers className="w-[18px] h-[18px]" />
+          {activeLayerCount > 0 && (
+            <span className="absolute -top-1.5 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center">
+              {activeLayerCount}
+            </span>
+          )}
+        </div>
+        <span className="text-[10px] font-semibold leading-none">
+          {isUz ? "Qatlam" : "Layers"}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setMenuOpen(false);
+          onToggleBattles();
+        }}
+        className={`relative flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl transition ${
+          battlesOpen && !isGuest
+            ? "bg-red-600/12 text-red-600 dark:text-red-400"
+            : "text-slate-600 dark:text-slate-300"
+        }`}
+      >
+        <div className="relative">
+          <Swords className="w-[18px] h-[18px] text-red-500 dark:text-red-400" />
+          {isGuest && (
+            <Lock className="w-2.5 h-2.5 text-amber-500 absolute -top-1 -right-1.5" />
+          )}
+        </div>
+        <span className="text-[10px] font-semibold leading-none">
+          {isUz ? "Janglar" : "Battles"}
+        </span>
+      </button>
+
+      <Link
+        href="/quiz"
+        onClick={() => setMenuOpen(false)}
+        className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 rounded-xl bg-indigo-600 text-white shadow-sm"
+      >
+        <Gamepad2 className="w-[18px] h-[18px]" />
+        <span className="text-[10px] font-bold leading-none">
+          {t(lang, "quizBtn")}
+        </span>
+      </Link>
+
+      <button
+        type="button"
+        onClick={() => {
+          setMenuOpen(false);
+          onOpenWorkspace();
+        }}
+        className="relative flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl text-slate-600 dark:text-slate-300"
+      >
+        <div className="relative">
+          <Bookmark className="w-[18px] h-[18px] text-blue-600 dark:text-blue-400" />
+          {isGuest && (
+            <Lock className="w-2.5 h-2.5 text-amber-500 absolute -top-1 -right-1.5" />
+          )}
+        </div>
+        <span className="text-[10px] font-semibold leading-none">
+          {isUz ? "Kabinet" : "Desk"}
+        </span>
+      </button>
+
+      <div ref={menuWrapRef} className="relative">
+        <button
+          type="button"
+          onClick={() => setMenuOpen((m) => !m)}
+          className={`flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl transition ${
+            menuOpen
+              ? "bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-white"
+              : "text-slate-600 dark:text-slate-300"
+          }`}
+        >
+          <Menu className="w-[18px] h-[18px]" />
+          <span className="text-[10px] font-semibold leading-none">
+            {isUz ? "Menyu" : "More"}
+          </span>
+        </button>
+
+        {menuOpen && (
+          <div className="absolute bottom-full right-0 mb-2 w-56 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700 shadow-2xl p-2 space-y-1 z-50">
+            <button
+              type="button"
+              onClick={() => {
+                onToggleTheme();
+                setMenuOpen(false);
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100"
+            >
+              <span className="flex items-center gap-2">
+                {theme === "light" ? (
+                  <Moon className="w-4 h-4 text-blue-500" />
+                ) : (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                )}
+                <span>
+                  {theme === "light" ? t(lang, "themeDark") : t(lang, "themeLight")}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onToggleLang();
+                setMenuOpen(false);
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100"
+            >
+              <span>{isUz ? "Tilni almashtirish" : "Switch Language"}</span>
+              <span className="px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold">
+                {lang.toUpperCase()}
+              </span>
+            </button>
+
+            {canAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenAdmin();
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-600/10 hover:bg-emerald-600/20 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+              >
+                <ShieldAlert className="w-4 h-4" />
+                <span>{t(lang, "adminBtn")}</span>
+              </button>
+            )}
+
+            <div className="h-px bg-slate-200 dark:bg-slate-800 my-1" />
+
+            {isGuest ? (
+              <div className="flex gap-1.5 pt-0.5">
+                <Link
+                  href="/pro"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex-1 flex items-center justify-center gap-1 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-bold text-amber-700 dark:text-amber-300"
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  <span>Pro</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenLogin();
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>{isUz ? "Kirish" : "Sign In"}</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLogout();
+                }}
+                className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-xs font-semibold text-red-600 dark:text-red-300"
+              >
+                <span className="truncate">{userName || t(lang, "logout")}</span>
+                <LogOut className="w-4 h-4 shrink-0" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </nav>
   );
 }

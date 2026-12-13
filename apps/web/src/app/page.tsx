@@ -4,22 +4,14 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Bookmark,
   Columns2,
   Compass,
   Crown,
-  Gamepad2,
   GitCompare,
   Globe2,
   Lock,
-  LogIn,
-  LogOut,
   Map as MapIcon,
-  Moon,
-  ShieldAlert,
   SplitSquareHorizontal,
-  Sun,
-  Swords,
 } from "lucide-react";
 import { AdminCuratorModal } from "@/components/AdminCuratorModal";
 import { AnalyticalLayersPanel } from "@/components/AnalyticalLayersPanel";
@@ -32,6 +24,7 @@ import {
   type FocusedMilitaryEvent,
 } from "@/components/HistoricalMapView";
 import { InspectorDrawer, type SpatialDiffResult } from "@/components/InspectorDrawer";
+import { LeftToolRail } from "@/components/LeftToolRail";
 import { LoginModal } from "@/components/LoginModal";
 import { TimelineScrubber } from "@/components/TimelineScrubber";
 import { WorkspaceModal, type SavedNote } from "@/components/WorkspaceModal";
@@ -250,9 +243,9 @@ export default function ChronoAtlasApp() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
-      {/* Compact 48px Top Research Command Bar */}
-      <header className="h-12 shrink-0 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-3 flex items-center justify-between gap-2 z-30 shadow-sm">
-        <div className="flex items-center gap-2 shrink-0">
+      {/* Compact 48px Top Camera & Comparison Command Bar */}
+      <header className="h-12 shrink-0 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-3 flex items-center justify-between gap-2 z-30 shadow-sm overflow-x-auto">
+        <div className="flex items-center gap-2 shrink-0 lg:w-44">
           <div className="w-7 h-7 rounded-lg bg-blue-600/15 border border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400">
             <Compass className="w-4 h-4" />
           </div>
@@ -269,7 +262,7 @@ export default function ChronoAtlasApp() {
         </div>
 
         {/* Center Mode Switchers: 2D/3D Globe + Comparison Suite */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {/* 2D Vector <-> 3D Globe */}
           <div className="flex items-center bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg p-0.5">
             <button
@@ -345,149 +338,59 @@ export default function ChronoAtlasApp() {
           </div>
         </div>
 
-        {/* Right Actions: Quiz, Workspace/Export, Admin GIS, Theme Switcher, Language, Logout */}
-        <div className="flex items-center gap-2">
-          <Link
-            href="/quiz"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shadow-sm transition"
-          >
-            <Gamepad2 className="w-3.5 h-3.5" />
-            <span>{t(lang, "quizBtn")}</span>
-          </Link>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (isGuest) {
-                router.push("/pro?feature=layers");
-                return;
-              }
-              setLayersDockOpen(false);
-              setBattlesOpen((o) => !o);
-            }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition ${
-              battlesOpen && !isGuest
-                ? "bg-red-600 border-red-600 text-white shadow-sm"
-                : "bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100"
-            }`}
-          >
-            <Swords className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
-            <span>{lang === "uz" ? "Janglar" : "Battles"}</span>
-            {isGuest && <Lock className="w-3 h-3 text-amber-500" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (isGuest) {
-                router.push("/pro?feature=workspace");
-                return;
-              }
-              setWorkspaceOpen(true);
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 transition"
-          >
-            <Bookmark className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            <span>{t(lang, "workspaceBtn")}</span>
-            {isGuest && <Lock className="w-3 h-3 text-amber-500" />}
-          </button>
-
-          {!isGuest && (user.role === "admin" || user.role === "curator") && (
-            <button
-              type="button"
-              onClick={() => setAdminOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-600/35 text-xs font-semibold text-emerald-700 dark:text-emerald-300 transition"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>{t(lang, "adminBtn")}</span>
-            </button>
-          )}
-
-          {/* Light (Classic Atlas) <-> Dark Mode Switcher */}
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label="Toggle Light/Dark theme"
-            title={theme === "light" ? t(lang, "themeDark") : t(lang, "themeLight")}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-950 hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 transition"
-          >
-            {theme === "light" ? (
-              <>
-                <Sun className="w-4 h-4 text-amber-500" />
-                <span className="hidden md:inline">{t(lang, "themeLight")}</span>
-              </>
-            ) : (
-              <>
-                <Moon className="w-4 h-4 text-blue-400" />
-                <span className="hidden md:inline">{t(lang, "themeDark")}</span>
-              </>
-            )}
-          </button>
-
-          <div className="flex items-center bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg p-0.5">
-            <button
-              type="button"
-              onClick={() => setLang("uz")}
-              className={`px-2 py-1 text-xs font-semibold rounded ${
-                lang === "uz"
-                  ? "bg-blue-600 text-white"
-                  : "text-slate-600 dark:text-slate-400"
-              }`}
-            >
-              UZ
-            </button>
-            <button
-              type="button"
-              onClick={() => setLang("en")}
-              className={`px-2 py-1 text-xs font-semibold rounded ${
-                lang === "en"
-                  ? "bg-blue-600 text-white"
-                  : "text-slate-600 dark:text-slate-400"
-              }`}
-            >
-              EN
-            </button>
-          </div>
-
-          {isGuest ? (
-            <>
-              <Link
-                href="/pro"
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-xs font-bold text-amber-700 dark:text-amber-300 transition"
-              >
-                <Crown className="w-3.5 h-3.5" />
-                <span>Pro</span>
-              </Link>
-              <button
-                type="button"
-                onClick={() => setLoginOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white shadow-sm transition"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>{lang === "uz" ? "Kirish" : "Sign In"}</span>
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={logout}
-              title={t(lang, "logout")}
-              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 hover:bg-red-100 dark:hover:bg-red-950/60 text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-300 border border-slate-300 dark:border-slate-800"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        {/* Right spacer to keep map mode switchers visually centered on desktop */}
+        <div className="hidden lg:block lg:w-44 shrink-0" />
       </header>
 
-      {/* 100% Full-Bleed Map Workspace Stage */}
-      <div className="flex-1 relative min-h-0 overflow-hidden">
-        {/* Top-Left Floating Analytical Layers Button & Popover (starts collapsed) */}
-        <div
-          className={`absolute left-3 z-20 flex flex-col gap-2 ${
-            compareMode === "none" ? "top-3" : "top-20"
-          }`}
-        >
+      {/* Main Workspace Row: Left Tool Rail + Full-Bleed Map Canvas */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <LeftToolRail
+          lang={lang}
+          theme={theme}
+          isGuest={isGuest}
+          userRole={user?.role}
+          userName={user?.full_name}
+          activeLayerCount={
+            isGuest
+              ? activeLayers.filter((id) => id === "polities").length
+              : activeLayers.length
+          }
+          layersOpen={layersDockOpen}
+          battlesOpen={battlesOpen}
+          onToggleLayers={() => {
+            setBattlesOpen(false);
+            setLayersDockOpen((o) => !o);
+          }}
+          onToggleBattles={() => {
+            if (isGuest) {
+              router.push("/pro?feature=layers");
+              return;
+            }
+            setLayersDockOpen(false);
+            setBattlesOpen((o) => !o);
+          }}
+          onOpenWorkspace={() => {
+            if (isGuest) {
+              router.push("/pro?feature=workspace");
+              return;
+            }
+            setWorkspaceOpen(true);
+          }}
+          onOpenAdmin={() => setAdminOpen(true)}
+          onToggleTheme={toggleTheme}
+          onToggleLang={() => setLang(lang === "uz" ? "en" : "uz")}
+          onOpenLogin={() => setLoginOpen(true)}
+          onLogout={logout}
+        />
+
+        {/* Map Canvas & Floating Drawers */}
+        <div className="flex-1 relative min-w-0 h-full overflow-hidden">
+          {/* Top-Left Floating Analytical Layers Popover */}
+          <div
+            className={`absolute left-3 z-20 flex flex-col gap-2 ${
+              compareMode === "none" ? "top-3" : "top-20"
+            }`}
+          >
           {pinNoteMode && (
             <div className="px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-bold shadow-lg">
               📍 {t(lang, "pinNoteActive")}
@@ -686,6 +589,7 @@ export default function ChronoAtlasApp() {
 
         {/* Centered Floating Glass Timeline Pill */}
         <TimelineScrubber />
+        </div>
       </div>
 
       {/* Researcher Workspace & Export Modal */}

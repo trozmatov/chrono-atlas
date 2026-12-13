@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Building2,
   ChevronDown,
@@ -12,6 +12,7 @@ import {
   Layers,
   Lock,
   Swords,
+  X,
 } from "lucide-react";
 import type { AtlasBundle } from "@/lib/api";
 import { t } from "@/lib/i18n";
@@ -176,6 +177,15 @@ export function AnalyticalLayersPanel({
 }: AnalyticalLayersPanelProps) {
   const [legendOpen, setLegendOpen] = useState(true);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onToggleOpen();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onToggleOpen]);
+
   const counts = useMemo(() => {
     const polities = (bundle?.polities_meta || []).filter(
       (p) => p.founded_jdn <= jdn && p.dissolved_jdn >= jdn
@@ -234,53 +244,30 @@ export function AnalyticalLayersPanel({
     [isGuest, activeLayers]
   );
 
-  const layerDotById = useMemo(
-    () => Object.fromEntries(LAYER_DEFS.map((d) => [d.id, d.dot])),
-    []
-  );
+  if (!open) return null;
 
   return (
-    <div
-      className={`bg-white/95 dark:bg-slate-950/92 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden transition-all ${
-        open ? "w-72" : "w-auto"
-      }`}
-    >
+    <div className="w-72 bg-white/95 dark:bg-slate-950/92 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
       {/* Header bar */}
-      <button
-        type="button"
-        onClick={onToggleOpen}
-        className="w-full flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100/70 dark:hover:bg-slate-900/60 transition"
-      >
+      <div className="flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 bg-slate-50/80 dark:bg-slate-900/60">
         <span className="flex items-center gap-2">
           <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
           <span>{t(lang, "layersTitle")}</span>
+          <span className="px-1.5 py-0.5 rounded-full bg-blue-600/15 text-[10px] font-bold text-blue-700 dark:text-blue-300">
+            {effectiveActive.length}
+          </span>
         </span>
-        <span className="flex items-center gap-1.5">
-          {!open && (
-            <>
-              {effectiveActive.length > 0 && (
-                <span className="flex items-center gap-1">
-                  {effectiveActive.map((id) => (
-                    <span
-                      key={id}
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: layerDotById[id] || "#64748b" }}
-                    />
-                  ))}
-                </span>
-              )}
-              <span className="px-1.5 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-300">
-                {effectiveActive.length}
-              </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
-            </>
-          )}
-          {open && <ChevronUp className="w-3.5 h-3.5 text-slate-500" />}
-        </span>
-      </button>
+        <button
+          type="button"
+          onClick={onToggleOpen}
+          title="Close (Esc)"
+          className="p-1 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/80 dark:hover:bg-slate-800 transition"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
-      {open && (
-        <div className="p-2.5 pt-2 border-t border-slate-200 dark:border-slate-800/80 space-y-2.5 max-h-[calc(100vh-140px)] overflow-y-auto">
+      <div className="p-2.5 pt-2 border-t border-slate-200 dark:border-slate-800/80 space-y-2.5 max-h-[calc(100vh-140px)] overflow-y-auto">
           {/* 1-Click Presets */}
           <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800">
             {PRESETS.map((preset) => {
@@ -614,7 +601,6 @@ export function AnalyticalLayersPanel({
             )}
           </div>
         </div>
-      )}
     </div>
   );
 }

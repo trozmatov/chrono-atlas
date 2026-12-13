@@ -172,6 +172,15 @@ export const OPTION_STYLE: Record<
 };
 
 export type AssignmentAnswerMode = "markers" | "map_click";
+export type AssignmentAttemptStatus = "in_progress" | "paused" | "completed";
+export type AssignmentCompletionReason =
+  | ""
+  | "completed"
+  | "early_exit"
+  | "abandoned"
+  | "expired"
+  | "closed"
+  | "teacher_closed";
 
 export interface QuizAssignmentSummary {
   id: string;
@@ -205,10 +214,13 @@ export interface QuizAssignmentAttemptRow {
   student_class: string;
   score: number;
   correct_count: number;
+  answered_count: number;
   total_questions: number;
   accuracy: number;
   best_streak: number;
-  status: "in_progress" | "completed";
+  status: AssignmentAttemptStatus;
+  completion_reason: AssignmentCompletionReason;
+  last_activity_at?: string;
   started_at: string;
   completed_at: string | null;
 }
@@ -254,10 +266,12 @@ export interface AssignmentAnswerFeedback {
 
 export interface AssignmentAttemptState {
   attempt_id: string;
-  status: "in_progress" | "completed";
+  status: AssignmentAttemptStatus;
+  completion_reason: AssignmentCompletionReason;
   student_name: string;
   student_class: string;
   current_index: number;
+  answered_count: number;
   total_questions: number;
   score: number;
   correct_count: number;

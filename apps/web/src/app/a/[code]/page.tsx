@@ -9,10 +9,13 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Flag,
   Flame,
   Loader2,
   Lock,
   MousePointerClick,
+  Pause,
+  Play,
   RotateCcw,
   Trophy,
   Volume2,
@@ -69,6 +72,8 @@ export default function StudentAssignmentPage() {
   const [pickedChoice, setPickedChoice] = useState<QuizOptionLetter | null>(null);
   const [pickedRegionName, setPickedRegionName] = useState<string | null>(null);
   const [answerError, setAnswerError] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [confirmFinishOpen, setConfirmFinishOpen] = useState(false);
 
   const [localTimer, setLocalTimer] = useState(0);
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -108,10 +113,13 @@ export default function StudentAssignmentPage() {
             );
             if (attRes.ok && !cancelled) {
               const st = (await attRes.json()) as AssignmentAttemptState;
-              if (st.status === "in_progress") {
+              if (st.status === "in_progress" || st.status === "paused") {
                 setAttempt(st);
                 setActiveQuestion(st.question || null);
                 setLocalTimer(st.remaining_seconds ?? st.assignment.time_limit ?? 0);
+              } else {
+                setAttempt(st);
+                window.localStorage.removeItem(storageKey);
               }
             } else {
               window.localStorage.removeItem(storageKey);
@@ -191,6 +199,44 @@ export default function StudentAssignmentPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt?.attempt_id, attempt?.status, activeQuestion?.index, timeLimit, Boolean(feedback), submittingAnswer]);
 
+  // Tab-close protection & activity heartbeat while actively answering
+  const isActivelyPlaying =
+    Boolean(attempt) &&
+    attempt?.status === "in_progress" &&
+    bufferedNext?.status !== "completed";
+
+  useEffect(() => {
+    if (!isActivelyPlaying || !attempt) return;
+    const attId = attempt.attempt_id;
+    const baseUrl = `${API_BASE}/quiz/public/assignments/${encodeURIComponent(
+      code
+    )}/attempts/${encodeURIComponent(attId)}`;
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    const onPageHide = () => {
+      if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+        navigator.sendBeacon(`${baseUrl}/pause`);
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener("pagehide", onPageHide);
+
+    const hbId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetch(`${baseUrl}/heartbeat`, { method: "POST" }).catch(() => {});
+      }
+    }, 60_000);
+
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("pagehide", onPageHide);
+      window.clearInterval(hbId);
+    };
+  }, [isActivelyPlaying, attempt?.attempt_id, code]);
+
   const handleStart = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = studentName.trim();
@@ -224,6 +270,7 @@ export default function StudentAssignmentPage() {
       setPickedChoice(null);
       setPickedRegionName(null);
       setAnswerError(null);
+      setConfirmFinishOpen(false);
       setLocalTimer(st.remaining_seconds ?? st.assignment.time_limit ?? 0);
     } catch (err: unknown) {
       setStartError(err instanceof Error ? err.message : "Xatolik yuz berdi.");
@@ -337,12 +384,97 @@ export default function StudentAssignmentPage() {
       setPickedChoice(null);
       setPickedRegionName(null);
       setAnswerError(null);
+      setConfirmFinishOpen(false);
       setLocalTimer(st.remaining_seconds ?? st.assignment.time_limit ?? 0);
     } catch (err: unknown) {
       setAttempt(null);
       setStartError(err instanceof Error ? err.message : "Xatolik");
     } finally {
       setStarting(false);
+    }
+  };
+
+  const handlePause = async () => {
+    if (!attempt || attempt.status !== "in_progress" || actionBusy) return;
+    setActionBusy(true);
+    setAnswerError(null);
+    try {
+      const res = await fetch(
+        `${API_BASE}/quiz/public/assignments/${encodeURIComponent(
+          code
+        )}/attempts/${encodeURIComponent(attempt.attempt_id)}/pause`,
+        { method: "POST" }
+      );
+      if (!res.ok) throw new Error("Pauza qilib bo'lmadi");
+      const st = (await res.json()) as AssignmentAttemptState;
+      setAttempt(st);
+      setActiveQuestion(st.question || null);
+      if (typeof st.remaining_seconds === "number") {
+        setLocalTimer(st.remaining_seconds);
+      }
+    } catch (err: unknown) {
+      setAnswerError(err instanceof Error ? err.message : "Pauza xatoligi");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleResume = async () => {
+    if (!attempt || actionBusy) return;
+    setActionBusy(true);
+    setAnswerError(null);
+    try {
+      const res = await fetch(
+        `${API_BASE}/quiz/public/assignments/${encodeURIComponent(
+          code
+        )}/attempts/${encodeURIComponent(attempt.attempt_id)}/resume`,
+        { method: "POST" }
+      );
+      if (!res.ok) throw new Error("Davom ettirib bo'lmadi");
+      const st = (await res.json()) as AssignmentAttemptState;
+      setAttempt(st);
+      if (st.status === "completed") {
+        window.localStorage.removeItem(storageKey);
+        setActiveQuestion(null);
+      } else {
+        setActiveQuestion(st.question || null);
+        setLocalTimer(st.remaining_seconds ?? st.assignment.time_limit ?? 0);
+      }
+    } catch (err: unknown) {
+      setAnswerError(err instanceof Error ? err.message : "Davom ettirish xatoligi");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleFinishEarly = async () => {
+    if (!attempt || actionBusy) return;
+    setActionBusy(true);
+    setAnswerError(null);
+    try {
+      const res = await fetch(
+        `${API_BASE}/quiz/public/assignments/${encodeURIComponent(
+          code
+        )}/attempts/${encodeURIComponent(attempt.attempt_id)}/finish`,
+        { method: "POST" }
+      );
+      if (!res.ok) throw new Error("Topshiriqni yakunlab bo'lmadi");
+      const st = (await res.json()) as AssignmentAttemptState;
+      window.localStorage.removeItem(storageKey);
+      setFeedback(null);
+      setBufferedNext(null);
+      setPickedChoice(null);
+      setPickedRegionName(null);
+      setConfirmFinishOpen(false);
+      setActiveQuestion(null);
+      setAttempt(st);
+      if (st.score > 0) {
+        playVictory(soundRef.current);
+      }
+    } catch (err: unknown) {
+      setAnswerError(err instanceof Error ? err.message : "Yakunlash xatoligi");
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -480,6 +612,18 @@ export default function StudentAssignmentPage() {
   if (attempt.status === "completed") {
     const celebrate = attempt.accuracy >= 70 || (attempt.rank ?? 99) <= 3;
     const lb = attempt.leaderboard || [];
+    const reasonNote =
+      attempt.completion_reason === "early_exit"
+        ? "Muddatidan avval yakunlandi"
+        : attempt.completion_reason === "abandoned"
+        ? "15 daqiqa faolsizlik sababli avtomatik yakunlandi"
+        : attempt.completion_reason === "expired"
+        ? "Topshiriq muddati tugadi"
+        : attempt.completion_reason === "closed"
+        ? "Topshiriq o'qituvchi tomonidan yopildi"
+        : attempt.completion_reason === "teacher_closed"
+        ? "O'qituvchi tomonidan yakunlandi"
+        : null;
     return (
       <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-5 relative overflow-hidden">
         <ConfettiOverlay active={celebrate} />
@@ -500,9 +644,19 @@ export default function StudentAssignmentPage() {
             <h1 className="text-3xl sm:text-4xl font-black mt-1">
               Topshiriq yakunlandi!
             </h1>
-            <p className="text-sm font-bold text-slate-300 mt-1">
+            {reasonNote && (
+              <span className="inline-block mt-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold">
+                {reasonNote}
+              </span>
+            )}
+            <p className="text-sm font-bold text-slate-300 mt-1.5">
               {attempt.student_name} {attempt.student_class ? `(${attempt.student_class})` : ""}
             </p>
+            {attempt.answered_count < attempt.total_questions && (
+              <p className="text-xs text-slate-400 mt-0.5">
+                Javob berilgan savollar: {attempt.answered_count} / {attempt.total_questions}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-3">
@@ -579,6 +733,127 @@ export default function StudentAssignmentPage() {
     );
   }
 
+  const currentAnswered = bufferedNext
+    ? bufferedNext.answered_count
+    : attempt.answered_count;
+
+  const confirmFinishModal = confirmFinishOpen ? (
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-5">
+      <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-6 space-y-4 text-center shadow-2xl">
+        <div className="w-12 h-12 rounded-2xl bg-red-500/20 border border-red-500/40 flex items-center justify-center text-red-400 mx-auto">
+          <Flag className="w-6 h-6" />
+        </div>
+        <h3 className="text-lg font-black text-white">
+          Topshiriqni muddatidan avval yakunlaysizmi?
+        </h3>
+        <p className="text-xs text-slate-300 leading-relaxed">
+          Siz hozirgacha <strong>{currentAnswered} / {attempt.total_questions}</strong> ta savolga javob berdingiz
+          (<strong>{bufferedNext ? bufferedNext.score : attempt.score} ball</strong>).
+          Qolgan savollar javobsiz (0 ball) sifatida saqlanadi.
+        </p>
+        {answerError && (
+          <div className="p-2.5 rounded-xl bg-red-950/80 border border-red-600/60 text-xs text-red-200">
+            {answerError}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3 pt-1">
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={() => setConfirmFinishOpen(false)}
+            className="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition"
+          >
+            Davom etish
+          </button>
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={() => void handleFinishEarly()}
+            className="py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-xs font-black text-white transition"
+          >
+            {actionBusy ? "Saqlanmoqda..." : "Ha, yakunlash"}
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  // ---------------- PAUSED (ANTI-CHEAT COVER) ----------------
+  if (attempt.status === "paused") {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-5 relative">
+        <div className="w-full max-w-md bg-slate-900/95 border border-slate-800 rounded-3xl p-6 sm:p-7 shadow-2xl space-y-5 text-center">
+          <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 mx-auto">
+            <Pause className="w-8 h-8" />
+          </div>
+          <div>
+            <div className="text-xs uppercase tracking-widest text-amber-300 font-bold">
+              {attempt.assignment.title}
+            </div>
+            <h1 className="text-2xl font-black text-white mt-1">Topshiriq pauzada</h1>
+            <p className="text-xs text-slate-400 mt-1">
+              Halollikni saqlash uchun xarita va savol vaqtincha yopildi.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+              <div className="text-slate-400">Progress</div>
+              <div className="font-black text-emerald-300 text-base mt-0.5">
+                {attempt.answered_count} / {attempt.total_questions}
+              </div>
+            </div>
+            <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+              <div className="text-slate-400">Joriy ball</div>
+              <div className="font-black text-indigo-300 text-base mt-0.5">
+                {attempt.score} ball
+              </div>
+            </div>
+          </div>
+
+          {timeLimit > 0 && (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950 border border-slate-800 text-xs font-bold text-amber-300">
+              <Clock className="w-3.5 h-3.5" />
+              <span>Saqlangan taymer: {attempt.remaining_seconds ?? localTimer}s</span>
+            </div>
+          )}
+
+          <div className="p-3 rounded-2xl bg-amber-950/40 border border-amber-700/50 text-[11px] text-amber-200 leading-relaxed">
+            15 daqiqa ichida qaytmasangiz, topshiriq hozirgi ballingiz bilan avtomatik yakunlanadi.
+          </div>
+
+          {answerError && (
+            <div className="p-2.5 rounded-xl bg-red-950/80 border border-red-600/60 text-xs text-red-200">
+              {answerError}
+            </div>
+          )}
+
+          <div className="space-y-2.5 pt-1">
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => void handleResume()}
+              className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black text-base shadow-xl shadow-emerald-600/25 transition"
+            >
+              <Play className="w-5 h-5" />
+              <span>{actionBusy ? "Yuklanmoqda..." : "Davom ettirish"}</span>
+            </button>
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => setConfirmFinishOpen(true)}
+              className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-red-950/70 hover:bg-red-900 border border-red-700/60 text-red-200 font-bold text-xs transition"
+            >
+              <Flag className="w-4 h-4" />
+              <span>Muddatidan avval yakunlash</span>
+            </button>
+          </div>
+        </div>
+        {confirmFinishModal}
+      </div>
+    );
+  }
+
   // ---------------- ACTIVE QUESTION GAMEPLAY ----------------
   const isMarkersMode = attempt.assignment.answer_mode === "markers";
   const qIndex = activeQuestion?.index ?? attempt.current_index;
@@ -629,6 +904,30 @@ export default function StudentAssignmentPage() {
             <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs font-black text-indigo-300">
               {bufferedNext ? bufferedNext.score : attempt.score} ball
             </span>
+            {!feedback && bufferedNext?.status !== "completed" && (
+              <button
+                type="button"
+                disabled={actionBusy || submittingAnswer}
+                onClick={() => void handlePause()}
+                title="Pauza qilish"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-xs font-bold text-amber-200 disabled:opacity-50 transition"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Pauza</span>
+              </button>
+            )}
+            {bufferedNext?.status !== "completed" && (
+              <button
+                type="button"
+                disabled={actionBusy || submittingAnswer}
+                onClick={() => setConfirmFinishOpen(true)}
+                title="Muddatidan avval yakunlash"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-950/70 hover:bg-red-900 border border-red-700/60 text-xs font-bold text-red-200 disabled:opacity-50 transition"
+              >
+                <Flag className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Yakunlash</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSoundEnabled((s) => !s)}
@@ -844,6 +1143,7 @@ export default function StudentAssignmentPage() {
           )}
         </footer>
       </div>
+      {confirmFinishModal}
     </div>
   );
 }

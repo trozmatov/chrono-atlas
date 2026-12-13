@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Check,
+  CheckCircle2,
   ClipboardList,
   Clock,
   Copy,
@@ -17,9 +18,64 @@ import {
 } from "lucide-react";
 import { API_BASE, apiFetch } from "@/lib/api";
 import type {
+  AssignmentAttemptStatus,
+  AssignmentCompletionReason,
   QuizAssignmentAttemptRow,
   QuizAssignmentSummary,
 } from "@/lib/quizTypes";
+
+function AttemptStatusBadge({
+  status,
+  reason,
+}: {
+  status: AssignmentAttemptStatus;
+  reason: AssignmentCompletionReason;
+}) {
+  if (status === "paused") {
+    return (
+      <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 font-bold text-[10px]">
+        Pauzada
+      </span>
+    );
+  }
+  if (status !== "completed") {
+    return (
+      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-bold text-[10px]">
+        Jarayonda
+      </span>
+    );
+  }
+  if (reason === "early_exit") {
+    return (
+      <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 font-bold text-[10px]">
+        Muddatidan avval
+      </span>
+    );
+  }
+  if (reason === "abandoned") {
+    return (
+      <span className="px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-300 font-bold text-[10px]">
+        Chiqib ketgan
+      </span>
+    );
+  }
+  if (reason === "expired" || reason === "closed" || reason === "teacher_closed") {
+    return (
+      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-200 font-bold text-[10px]">
+        {reason === "expired"
+          ? "Muddat tugagan"
+          : reason === "closed"
+          ? "Topshiriq yopilgan"
+          : "Yakunlangan"}
+      </span>
+    );
+  }
+  return (
+    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold text-[10px]">
+      Tugatgan
+    </span>
+  );
+}
 
 interface AssignmentsManagerProps {
   token: string;
@@ -57,6 +113,8 @@ export function AssignmentsManager({
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [confirmDeleteAttemptId, setConfirmDeleteAttemptId] = useState<string | null>(null);
+  const [busyAttemptId, setBusyAttemptId] = useState<string | null>(null);
 
   const selected =
     assignments.find((a) => a.id === selectedId) || assignments[0] || null;
@@ -131,6 +189,31 @@ export function AssignmentsManager({
       await onRefreshList();
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handleForceFinishAttempt = async (assignmentId: string, attemptId: string) => {
+    setBusyAttemptId(attemptId);
+    try {
+      await apiFetch(`/quiz/assignments/${assignmentId}/attempts/${attemptId}/finish`, token, {
+        method: "POST",
+      });
+      await Promise.all([loadReport(assignmentId), onRefreshList()]);
+    } finally {
+      setBusyAttemptId(null);
+    }
+  };
+
+  const handleDeleteAttempt = async (assignmentId: string, attemptId: string) => {
+    setBusyAttemptId(attemptId);
+    try {
+      await apiFetch(`/quiz/assignments/${assignmentId}/attempts/${attemptId}`, token, {
+        method: "DELETE",
+      });
+      setConfirmDeleteAttemptId(null);
+      await Promise.all([loadReport(assignmentId), onRefreshList()]);
+    } finally {
+      setBusyAttemptId(null);
     }
   };
 
@@ -402,32 +485,78 @@ export function AssignmentsManager({
                       <th className="py-2.5 px-3 font-bold">Sinf</th>
                       <th className="py-2.5 px-3 font-bold">Ball</th>
                       <th className="py-2.5 px-3 font-bold">To&apos;g&apos;ri</th>
+                      <th className="py-2.5 px-3 font-bold">Progress</th>
                       <th className="py-2.5 px-3 font-bold">Holat</th>
+                      <th className="py-2.5 px-3 font-bold text-right">Amal</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
-                    {attempts.map((r) => (
-                      <tr key={r.attempt_id} className="hover:bg-slate-900/40">
-                        <td className="py-2.5 px-3 font-black text-slate-300">{r.rank}</td>
-                        <td className="py-2.5 px-3 font-bold text-white">{r.student_name}</td>
-                        <td className="py-2.5 px-3 text-slate-300">{r.student_class || "—"}</td>
-                        <td className="py-2.5 px-3 font-black text-indigo-300">{r.score}</td>
-                        <td className="py-2.5 px-3 text-emerald-300 font-semibold">
-                          {r.correct_count}/{r.total_questions} ({r.accuracy}%)
-                        </td>
-                        <td className="py-2.5 px-3">
-                          {r.status === "completed" ? (
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold text-[10px]">
-                              Tugatgan
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-bold text-[10px]">
-                              Jarayonda
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                    {attempts.map((r) => {
+                      const isRowBusy = busyAttemptId === r.attempt_id;
+                      const isUnfinished = r.status === "in_progress" || r.status === "paused";
+                      return (
+                        <tr key={r.attempt_id} className="hover:bg-slate-900/40">
+                          <td className="py-2.5 px-3 font-black text-slate-300">{r.rank}</td>
+                          <td className="py-2.5 px-3 font-bold text-white">{r.student_name}</td>
+                          <td className="py-2.5 px-3 text-slate-300">{r.student_class || "—"}</td>
+                          <td className="py-2.5 px-3 font-black text-indigo-300">{r.score}</td>
+                          <td className="py-2.5 px-3 text-emerald-300 font-semibold">
+                            {r.correct_count}/{r.total_questions} ({r.accuracy}%)
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-300 font-mono">
+                            {r.answered_count ?? r.correct_count}/{r.total_questions}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <AttemptStatusBadge status={r.status} reason={r.completion_reason || ""} />
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {isUnfinished && (
+                                <button
+                                  type="button"
+                                  disabled={isRowBusy}
+                                  onClick={() => void handleForceFinishAttempt(selected.id, r.attempt_id)}
+                                  title="Joriy ball bilan majburiy yakunlash"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/40 text-amber-200 font-bold text-[10px] disabled:opacity-50"
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>Yakunlash</span>
+                                </button>
+                              )}
+                              {confirmDeleteAttemptId === r.attempt_id ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={isRowBusy}
+                                    onClick={() => void handleDeleteAttempt(selected.id, r.attempt_id)}
+                                    className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-[10px]"
+                                  >
+                                    Ha
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteAttemptId(null)}
+                                    className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 font-bold text-[10px]"
+                                  >
+                                    Bekor
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isRowBusy}
+                                  onClick={() => setConfirmDeleteAttemptId(r.attempt_id)}
+                                  title="Urinishni o'chirish"
+                                  className="p-1.5 rounded-lg bg-red-950/60 hover:bg-red-900 border border-red-800/60 text-red-300 disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

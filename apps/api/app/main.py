@@ -467,9 +467,16 @@ def _sanitize_assignment_question(q: dict[str, Any], answer_mode: str) -> dict[s
     return payload
 
 
+def _compute_attempt_elapsed(started_val: float) -> float:
+    if started_val > 1_600_000_000:
+        return max(0.0, time.time() - started_val)
+    return 0.0
+
+
 def _build_attempt_response(assignment: dict[str, Any], att: dict[str, Any]) -> dict[str, Any]:
     enriched = _enrich_assignment_meta(assignment)
     questions = json.loads(att["questions_json"])
+    answers = json.loads(att.get("answers_json") or "[]")
     total_q = att["total_questions"]
     status_val = att["status"]
     time_limit = int(assignment["time_limit"] or 0)
@@ -477,9 +484,11 @@ def _build_attempt_response(assignment: dict[str, Any], att: dict[str, Any]) -> 
     base: dict[str, Any] = {
         "attempt_id": att["id"],
         "status": status_val,
+        "completion_reason": att.get("completion_reason") or "",
         "student_name": att["student_name"],
         "student_class": att["student_class"],
         "current_index": att["current_index"],
+        "answered_count": len(answers),
         "total_questions": total_q,
         "score": att["score"],
         "correct_count": att["correct_count"],
@@ -506,8 +515,16 @@ def _build_attempt_response(assignment: dict[str, Any], att: dict[str, Any]) -> 
         cur_q = questions[att["current_index"]]
         base["question"] = _sanitize_assignment_question(cur_q, assignment["answer_mode"])
         if time_limit > 0:
-            elapsed = max(0.0, time.monotonic() - float(att["question_started_at"] or time.monotonic()))
+            elapsed = _compute_attempt_elapsed(float(att["question_started_at"] or 0))
             base["remaining_seconds"] = max(0, math.ceil(time_limit - elapsed))
+        else:
+            base["remaining_seconds"] = 0
+    elif status_val == "paused":
+        # Anti-cheat: withhold question details & markers while paused
+        if time_limit > 0:
+            paused_rem = att.get("paused_remaining_seconds")
+            rem_val = float(paused_rem) if paused_rem is not None else float(time_limit)
+            base["remaining_seconds"] = max(0, math.ceil(rem_val))
         else:
             base["remaining_seconds"] = 0
     else:
@@ -601,6 +618,48 @@ def delete_quiz_assignment(
     return {"ok": True}
 
 
+def _attempt_status_label_uz(status: str, reason: str) -> str:
+    if status == "paused":
+        return "Pauzada"
+    if status != "completed":
+        return "Jarayonda"
+    mapping = {
+        "early_exit": "Muddatidan avval",
+        "abandoned": "Chiqib ketgan",
+        "expired": "Muddat tugagan",
+        "closed": "Topshiriq yopilgan",
+        "teacher_closed": "O'qituvchi yakunlagan",
+    }
+    return mapping.get(reason, "Tugatgan")
+
+
+@app.post("/api/quiz/assignments/{assignment_id}/attempts/{attempt_id}/finish")
+def teacher_finish_assignment_attempt(
+    assignment_id: str,
+    attempt_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_assignment_owner(assignment_id, user)
+    att = store.get_assignment_attempt(attempt_id)
+    if not att or att["assignment_id"] != assignment_id:
+        raise HTTPException(status_code=404, detail="Urinish topilmadi.")
+    store.finish_assignment_attempt(attempt_id, reason="teacher_closed")
+    return {"ok": True}
+
+
+@app.delete("/api/quiz/assignments/{assignment_id}/attempts/{attempt_id}")
+def teacher_delete_assignment_attempt(
+    assignment_id: str,
+    attempt_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_assignment_owner(assignment_id, user)
+    deleted = store.delete_assignment_attempt(assignment_id, attempt_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Urinish topilmadi.")
+    return {"ok": True}
+
+
 @app.get("/api/quiz/assignments/{assignment_id}/export.csv")
 def export_quiz_assignment_csv(
     assignment_id: str,
@@ -624,6 +683,7 @@ def export_quiz_assignment_csv(
             "Ism-familiya",
             "Sinf",
             "Holat",
+            "Javob berilgan",
             "Ball",
             "To'g'ri javoblar",
             "Jami savollar",
@@ -638,7 +698,8 @@ def export_quiz_assignment_csv(
                 row["rank"],
                 row["student_name"],
                 row["student_class"],
-                "Yakunlangan" if row["status"] == "completed" else "Jarayonda",
+                _attempt_status_label_uz(row["status"], row.get("completion_reason", "")),
+                f"{row.get('answered_count', row['correct_count'])}/{row['total_questions']}",
                 row["score"],
                 row["correct_count"],
                 row["total_questions"],
@@ -736,7 +797,7 @@ def start_public_assignment_attempt(
         student_class=clean_class,
         student_key=student_key,
         questions=questions,
-        started_ts=time.monotonic(),
+        started_ts=time.time(),
     )
     return _build_attempt_response(assignment, att)
 
@@ -752,6 +813,78 @@ def get_public_assignment_attempt(code: str, attempt_id: str) -> dict[str, Any]:
     return _build_attempt_response(assignment, att)
 
 
+@app.post("/api/quiz/public/assignments/{code}/attempts/{attempt_id}/pause")
+def pause_public_assignment_attempt(code: str, attempt_id: str) -> dict[str, Any]:
+    assignment = store.get_quiz_assignment_by_code(code)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Topshiriq topilmadi.")
+    att = store.get_assignment_attempt(attempt_id)
+    if not att or att["assignment_id"] != assignment["id"]:
+        raise HTTPException(status_code=404, detail="Urinish topilmadi.")
+    if att["status"] == "in_progress":
+        time_limit = int(assignment["time_limit"] or 0)
+        rem: Optional[float] = None
+        if time_limit > 0:
+            elapsed = _compute_attempt_elapsed(float(att["question_started_at"] or 0))
+            rem = max(1.0, float(time_limit) - elapsed)
+        updated = store.pause_assignment_attempt(att["id"], rem)
+        if updated:
+            att = updated
+    return _build_attempt_response(assignment, att)
+
+
+@app.post("/api/quiz/public/assignments/{code}/attempts/{attempt_id}/resume")
+def resume_public_assignment_attempt(code: str, attempt_id: str) -> dict[str, Any]:
+    assignment = store.get_quiz_assignment_by_code(code)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Topshiriq topilmadi.")
+    att = store.get_assignment_attempt(attempt_id)
+    if not att or att["assignment_id"] != assignment["id"]:
+        raise HTTPException(status_code=404, detail="Urinish topilmadi.")
+    if att["status"] == "paused":
+        time_limit = int(assignment["time_limit"] or 0)
+        if time_limit > 0:
+            rem_raw = att.get("paused_remaining_seconds")
+            rem = float(rem_raw) if rem_raw is not None else float(time_limit)
+            new_started = time.time() - max(0.0, float(time_limit) - rem)
+        else:
+            new_started = time.time()
+        updated = store.resume_assignment_attempt(att["id"], new_started)
+        if updated:
+            att = updated
+    return _build_attempt_response(assignment, att)
+
+
+@app.post("/api/quiz/public/assignments/{code}/attempts/{attempt_id}/finish")
+def finish_public_assignment_attempt(code: str, attempt_id: str) -> dict[str, Any]:
+    assignment = store.get_quiz_assignment_by_code(code)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Topshiriq topilmadi.")
+    att = store.get_assignment_attempt(attempt_id)
+    if not att or att["assignment_id"] != assignment["id"]:
+        raise HTTPException(status_code=404, detail="Urinish topilmadi.")
+    if att["status"] in ("in_progress", "paused"):
+        updated = store.finish_assignment_attempt(att["id"], reason="early_exit")
+        if updated:
+            att = updated
+    return _build_attempt_response(assignment, att)
+
+
+@app.post("/api/quiz/public/assignments/{code}/attempts/{attempt_id}/heartbeat")
+def heartbeat_public_assignment_attempt(code: str, attempt_id: str) -> dict[str, Any]:
+    assignment = store.get_quiz_assignment_by_code(code)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Topshiriq topilmadi.")
+    att = store.get_assignment_attempt(attempt_id)
+    if not att or att["assignment_id"] != assignment["id"]:
+        raise HTTPException(status_code=404, detail="Urinish topilmadi.")
+    if att["status"] == "in_progress":
+        updated = store.touch_assignment_attempt(att["id"])
+        if updated:
+            att = updated
+    return {"ok": True, "status": att["status"]}
+
+
 @app.post("/api/quiz/public/assignments/{code}/attempts/{attempt_id}/answer")
 def submit_public_assignment_answer(
     code: str, attempt_id: str, req: QuizAssignmentAnswerRequest
@@ -762,6 +895,8 @@ def submit_public_assignment_answer(
     att = store.get_assignment_attempt(attempt_id)
     if not att or att["assignment_id"] != assignment["id"]:
         raise HTTPException(status_code=404, detail="Urinish topilmadi.")
+    if att["status"] == "paused":
+        raise HTTPException(status_code=409, detail="Topshiriq pauzada. Avval davom ettiring.")
     if att["status"] != "in_progress":
         return _build_attempt_response(assignment, att)
 
@@ -795,7 +930,7 @@ def submit_public_assignment_answer(
         best_streak = max(best_streak, streak)
         correct_count += 1
         if time_limit > 0:
-            elapsed = max(0.0, time.monotonic() - float(att["question_started_at"] or time.monotonic()))
+            elapsed = _compute_attempt_elapsed(float(att["question_started_at"] or 0))
             remaining = max(0.0, time_limit - elapsed)
             speed_score = round(500 + 500 * min(1.0, remaining / max(1, time_limit)))
             streak_bonus = min(300, (streak - 1) * 100)
@@ -821,7 +956,7 @@ def submit_public_assignment_answer(
 
     next_idx = idx + 1
     completed = next_idx >= len(questions)
-    now_ts = time.monotonic()
+    now_ts = time.time()
     completed_iso = datetime.now(timezone.utc).isoformat() if completed else None
     updated = store.update_assignment_attempt(
         attempt_id=att["id"],
@@ -834,6 +969,7 @@ def submit_public_assignment_answer(
         question_started_at=now_ts,
         status_val="completed" if completed else "in_progress",
         completed_at=completed_iso,
+        completion_reason="completed" if completed else "",
     )
 
     state_payload = _build_attempt_response(assignment, updated)

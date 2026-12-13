@@ -178,12 +178,31 @@ class PlatformStore:
                     streak INTEGER NOT NULL DEFAULT 0,
                     best_streak INTEGER NOT NULL DEFAULT 0,
                     question_started_at REAL NOT NULL DEFAULT 0,
+                    paused_remaining_seconds REAL,
+                    paused_at TEXT,
+                    last_activity_at TEXT,
+                    completion_reason TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL DEFAULT 'in_progress',
                     started_at TEXT NOT NULL,
                     completed_at TEXT
                 );
                 """
             )
+
+            existing_attempt_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(quiz_assignment_attempts)").fetchall()
+            }
+            for col_name, col_def in (
+                ("paused_remaining_seconds", "REAL"),
+                ("paused_at", "TEXT"),
+                ("last_activity_at", "TEXT"),
+                ("completion_reason", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col_name not in existing_attempt_cols:
+                    conn.execute(
+                        f"ALTER TABLE quiz_assignment_attempts ADD COLUMN {col_name} {col_def}"
+                    )
 
             row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
             if row["cnt"] == 0:
@@ -1022,16 +1041,76 @@ class PlatformStore:
     # ---------------- Self-Paced Quiz Assignments ----------------
 
     @staticmethod
-    def _is_deadline_expired(deadline_at: str | None) -> bool:
-        if not deadline_at:
-            return False
+    def _parse_utc_iso(ts_val: str | None) -> datetime | None:
+        if not ts_val:
+            return None
         try:
-            dt = datetime.fromisoformat(deadline_at.replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(ts_val.replace("Z", "+00:00"))
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
-            return datetime.now(timezone.utc) > dt
+            return dt
         except Exception:
+            return None
+
+    @staticmethod
+    def _is_deadline_expired(deadline_at: str | None) -> bool:
+        dt = PlatformStore._parse_utc_iso(deadline_at)
+        if not dt:
             return False
+        return datetime.now(timezone.utc) > dt
+
+    def finalize_stale_attempts(
+        self, assignment_id: str | None = None, inactivity_seconds: int = 900
+    ) -> int:
+        """Auto-finalize in_progress/paused attempts when closed, expired, or inactive >= 15 min."""
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+        updates: list[tuple[str, str, str]] = []
+
+        with self._connect() as conn:
+            sql = (
+                "SELECT att.id, att.started_at, att.last_activity_at, "
+                "a.is_closed, a.deadline_at "
+                "FROM quiz_assignment_attempts att "
+                "JOIN quiz_assignments a ON a.id = att.assignment_id "
+                "WHERE att.status IN ('in_progress', 'paused')"
+            )
+            params: tuple[Any, ...] = ()
+            if assignment_id:
+                sql += " AND att.assignment_id = ?"
+                params = (assignment_id,)
+            rows = conn.execute(sql, params).fetchall()
+
+            for r in rows:
+                reason = ""
+                if r["is_closed"]:
+                    reason = "closed"
+                elif self._is_deadline_expired(r["deadline_at"]):
+                    reason = "expired"
+                else:
+                    last_dt = self._parse_utc_iso(r["last_activity_at"] or r["started_at"])
+                    if last_dt and (now_dt - last_dt).total_seconds() >= inactivity_seconds:
+                        reason = "abandoned"
+
+                if reason:
+                    updates.append((reason, now_iso, r["id"]))
+
+            if updates:
+                conn.executemany(
+                    """
+                    UPDATE quiz_assignment_attempts
+                    SET status = 'completed',
+                        completion_reason = ?,
+                        paused_remaining_seconds = NULL,
+                        paused_at = NULL,
+                        completed_at = ?,
+                        last_activity_at = COALESCE(last_activity_at, ?)
+                    WHERE id = ? AND status IN ('in_progress', 'paused')
+                    """,
+                    [(reason, now_iso, now_iso, aid) for (reason, now_iso, aid) in updates],
+                )
+                conn.commit()
+        return len(updates)
 
     def _serialize_assignment(self, row: sqlite3.Row, conn: sqlite3.Connection) -> dict[str, Any]:
         stats = conn.execute(
@@ -1123,6 +1202,7 @@ class PlatformStore:
             return self._serialize_assignment(row, conn)
 
     def list_quiz_assignments(self, user_id: str, is_admin: bool = False) -> list[dict[str, Any]]:
+        self.finalize_stale_attempts()
         with self._connect() as conn:
             if is_admin:
                 rows = conn.execute(
@@ -1136,6 +1216,7 @@ class PlatformStore:
             return [self._serialize_assignment(r, conn) for r in rows]
 
     def get_quiz_assignment_by_id(self, assignment_id: str) -> dict[str, Any] | None:
+        self.finalize_stale_attempts(assignment_id=assignment_id)
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM quiz_assignments WHERE id = ?", (assignment_id,)
@@ -1146,9 +1227,17 @@ class PlatformStore:
         clean = code.strip().upper()
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT * FROM quiz_assignments WHERE UPPER(code) = ?", (clean,)
+                "SELECT id FROM quiz_assignments WHERE UPPER(code) = ?", (clean,)
             ).fetchone()
-            return self._serialize_assignment(row, conn) if row else None
+            if not row:
+                return None
+            aid = row["id"]
+        self.finalize_stale_attempts(assignment_id=aid)
+        with self._connect() as conn:
+            full = conn.execute(
+                "SELECT * FROM quiz_assignments WHERE id = ?", (aid,)
+            ).fetchone()
+            return self._serialize_assignment(full, conn) if full else None
 
     def set_quiz_assignment_closed(
         self, assignment_id: str, is_closed: bool
@@ -1159,6 +1248,9 @@ class PlatformStore:
                 (1 if is_closed else 0, assignment_id),
             )
             conn.commit()
+        if is_closed:
+            self.finalize_stale_attempts(assignment_id=assignment_id)
+        with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM quiz_assignments WHERE id = ?", (assignment_id,)
             ).fetchone()
@@ -1176,11 +1268,13 @@ class PlatformStore:
     def list_assignment_attempts(
         self, assignment_id: str, completed_only: bool = False
     ) -> list[dict[str, Any]]:
+        self.finalize_stale_attempts(assignment_id=assignment_id)
         with self._connect() as conn:
             sql = (
                 "SELECT id, assignment_id, student_name, student_class, student_key, "
-                "current_index, total_questions, score, correct_count, streak, best_streak, "
-                "status, started_at, completed_at "
+                "answers_json, current_index, total_questions, score, correct_count, "
+                "streak, best_streak, status, completion_reason, last_activity_at, "
+                "started_at, completed_at "
                 "FROM quiz_assignment_attempts WHERE assignment_id = ? "
             )
             if completed_only:
@@ -1191,6 +1285,7 @@ class PlatformStore:
             for idx, r in enumerate(rows):
                 tq = r["total_questions"] or 0
                 acc = round((r["correct_count"] / tq) * 100.0, 1) if tq else 0.0
+                answered_cnt = len(json.loads(r["answers_json"] or "[]"))
                 out.append(
                     {
                         "rank": idx + 1,
@@ -1199,10 +1294,13 @@ class PlatformStore:
                         "student_class": r["student_class"],
                         "score": r["score"],
                         "correct_count": r["correct_count"],
+                        "answered_count": answered_cnt,
                         "total_questions": tq,
                         "accuracy": acc,
                         "best_streak": r["best_streak"],
                         "status": r["status"],
+                        "completion_reason": r["completion_reason"] or "",
+                        "last_activity_at": r["last_activity_at"] or r["started_at"],
                         "started_at": r["started_at"],
                         "completed_at": r["completed_at"],
                     }
@@ -1219,10 +1317,11 @@ class PlatformStore:
             return int(row["cnt"] or 0)
 
     def find_in_progress_attempt(self, assignment_id: str, student_key: str) -> dict[str, Any] | None:
+        self.finalize_stale_attempts(assignment_id=assignment_id)
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM quiz_assignment_attempts "
-                "WHERE assignment_id = ? AND student_key = ? AND status = 'in_progress' "
+                "WHERE assignment_id = ? AND student_key = ? AND status IN ('in_progress', 'paused') "
                 "ORDER BY started_at DESC LIMIT 1",
                 (assignment_id, student_key),
             ).fetchone()
@@ -1231,9 +1330,17 @@ class PlatformStore:
     def get_assignment_attempt(self, attempt_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(
+                "SELECT assignment_id FROM quiz_assignment_attempts WHERE id = ?", (attempt_id,)
+            ).fetchone()
+            if not row:
+                return None
+            aid = row["assignment_id"]
+        self.finalize_stale_attempts(assignment_id=aid)
+        with self._connect() as conn:
+            full = conn.execute(
                 "SELECT * FROM quiz_assignment_attempts WHERE id = ?", (attempt_id,)
             ).fetchone()
-            return dict(row) if row else None
+            return dict(full) if full else None
 
     def create_assignment_attempt(
         self,
@@ -1253,8 +1360,9 @@ class PlatformStore:
                     id, assignment_id, student_name, student_class, student_key,
                     questions_json, answers_json, current_index, total_questions,
                     score, correct_count, streak, best_streak, question_started_at,
-                    status, started_at, completed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, '[]', 0, ?, 0, 0, 0, 0, ?, 'in_progress', ?, NULL)
+                    paused_remaining_seconds, paused_at, last_activity_at,
+                    completion_reason, status, started_at, completed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, '[]', 0, ?, 0, 0, 0, 0, ?, NULL, NULL, ?, '', 'in_progress', ?, NULL)
                 """,
                 (
                     att_id,
@@ -1265,6 +1373,7 @@ class PlatformStore:
                     json.dumps(questions, ensure_ascii=False),
                     len(questions),
                     started_ts,
+                    now,
                     now,
                 ),
             )
@@ -1286,7 +1395,9 @@ class PlatformStore:
         question_started_at: float,
         status_val: str,
         completed_at: str | None = None,
+        completion_reason: str = "",
     ) -> dict[str, Any]:
+        now = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
             conn.execute(
                 """
@@ -1298,6 +1409,10 @@ class PlatformStore:
                     streak = ?,
                     best_streak = ?,
                     question_started_at = ?,
+                    paused_remaining_seconds = NULL,
+                    paused_at = NULL,
+                    last_activity_at = ?,
+                    completion_reason = ?,
                     status = ?,
                     completed_at = ?
                 WHERE id = ?
@@ -1310,6 +1425,8 @@ class PlatformStore:
                     streak,
                     best_streak,
                     question_started_at,
+                    now,
+                    completion_reason,
                     status_val,
                     completed_at,
                     attempt_id,
@@ -1320,6 +1437,98 @@ class PlatformStore:
                 "SELECT * FROM quiz_assignment_attempts WHERE id = ?", (attempt_id,)
             ).fetchone()
             return dict(row)
+
+    def pause_assignment_attempt(
+        self, attempt_id: str, remaining_seconds: float | None
+    ) -> dict[str, Any] | None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE quiz_assignment_attempts
+                SET status = 'paused',
+                    paused_remaining_seconds = COALESCE(?, paused_remaining_seconds),
+                    paused_at = COALESCE(paused_at, ?),
+                    last_activity_at = ?
+                WHERE id = ? AND status IN ('in_progress', 'paused')
+                """,
+                (remaining_seconds, now, now, attempt_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM quiz_assignment_attempts WHERE id = ?", (attempt_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def resume_assignment_attempt(
+        self, attempt_id: str, new_question_started_at: float
+    ) -> dict[str, Any] | None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE quiz_assignment_attempts
+                SET status = 'in_progress',
+                    paused_remaining_seconds = NULL,
+                    paused_at = NULL,
+                    question_started_at = ?,
+                    last_activity_at = ?
+                WHERE id = ? AND status = 'paused'
+                """,
+                (new_question_started_at, now, attempt_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM quiz_assignment_attempts WHERE id = ?", (attempt_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def finish_assignment_attempt(
+        self, attempt_id: str, reason: str
+    ) -> dict[str, Any] | None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE quiz_assignment_attempts
+                SET status = 'completed',
+                    completion_reason = ?,
+                    paused_remaining_seconds = NULL,
+                    paused_at = NULL,
+                    completed_at = COALESCE(completed_at, ?),
+                    last_activity_at = ?
+                WHERE id = ? AND status IN ('in_progress', 'paused')
+                """,
+                (reason, now, now, attempt_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM quiz_assignment_attempts WHERE id = ?", (attempt_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def touch_assignment_attempt(self, attempt_id: str) -> dict[str, Any] | None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE quiz_assignment_attempts SET last_activity_at = ? "
+                "WHERE id = ? AND status = 'in_progress'",
+                (now, attempt_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM quiz_assignment_attempts WHERE id = ?", (attempt_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_assignment_attempt(self, assignment_id: str, attempt_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM quiz_assignment_attempts WHERE id = ? AND assignment_id = ?",
+                (attempt_id, assignment_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
 
 store = PlatformStore()

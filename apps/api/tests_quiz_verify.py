@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -483,10 +484,144 @@ def test_assignments_lifecycle() -> None:
     assert client.get(f"/api/quiz/public/assignments/{code1}").status_code == 404
 
 
+def test_assignment_pause_early_finish_and_auto_abandon() -> None:
+    """Verify Pause (anti-cheat cover), Resume, Early Finish, 15m Auto-Abandon, Teacher Force-Finish/Delete, and CSV."""
+    client = TestClient(app)
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "admin@chronoatlas.org", "password": "ChronoAdmin2026!"},
+    )
+    assert login_res.status_code == 200
+    token = login_res.json()["access_token"]
+    auth_headers = {"Authorization": f"Bearer {token}"}
+
+    create_res = client.post(
+        "/api/quiz/assignments",
+        headers=auth_headers,
+        json={
+            "title": "Pauza va Yakunlash Test",
+            "region_id": "uzbekistan",
+            "subregion_id": "all",
+            "answer_mode": "markers",
+            "question_count": 4,
+            "time_limit": 20,
+            "max_attempts": 1,
+        },
+    )
+    assert create_res.status_code == 200
+    assign = create_res.json()["assignment"]
+    code = assign["code"]
+    aid = assign["id"]
+
+    # Student 1: Pause -> Anti-cheat hides question -> Blocked /answer -> Resume -> Answer 1 -> Early Finish
+    s1 = client.post(
+        f"/api/quiz/public/assignments/{code}/start",
+        json={"student_name": "Azizbek", "student_class": "9-A"},
+    )
+    assert s1.status_code == 200
+    att1 = s1.json()["attempt_id"]
+    stored_qs1 = json.loads(store.get_assignment_attempt(att1)["questions_json"])
+
+    p1 = client.post(f"/api/quiz/public/assignments/{code}/attempts/{att1}/pause")
+    assert p1.status_code == 200
+    assert p1.json()["status"] == "paused"
+    assert "question" not in p1.json()
+    assert p1.json()["remaining_seconds"] > 0
+
+    blocked_ans = client.post(
+        f"/api/quiz/public/assignments/{code}/attempts/{att1}/answer",
+        json={"choice": stored_qs1[0]["correct_letter"]},
+    )
+    assert blocked_ans.status_code == 409
+
+    r1 = client.post(f"/api/quiz/public/assignments/{code}/attempts/{att1}/resume")
+    assert r1.status_code == 200
+    assert r1.json()["status"] == "in_progress"
+    assert "question" in r1.json()
+    assert r1.json()["question"]["index"] == 0
+
+    a1 = client.post(
+        f"/api/quiz/public/assignments/{code}/attempts/{att1}/answer",
+        json={"choice": stored_qs1[0]["correct_letter"]},
+    )
+    assert a1.status_code == 200
+    assert a1.json()["score"] >= 500
+
+    fin1 = client.post(f"/api/quiz/public/assignments/{code}/attempts/{att1}/finish")
+    assert fin1.status_code == 200
+    fin1_body = fin1.json()
+    assert fin1_body["status"] == "completed"
+    assert fin1_body["completion_reason"] == "early_exit"
+    assert fin1_body["answered_count"] == 1
+    assert fin1_body["total_questions"] == 4
+    assert fin1_body["score"] >= 500
+
+    # Student 2: Simulate 16-minute inactivity -> Auto-finalized as 'abandoned'
+    s2 = client.post(
+        f"/api/quiz/public/assignments/{code}/start",
+        json={"student_name": "Kamola", "student_class": "9-A"},
+    )
+    assert s2.status_code == 200
+    att2 = s2.json()["attempt_id"]
+
+    old_iso = (datetime.now(timezone.utc) - timedelta(minutes=16)).isoformat()
+    with store._connect() as conn:
+        conn.execute(
+            "UPDATE quiz_assignment_attempts SET last_activity_at = ? WHERE id = ?",
+            (old_iso, att2),
+        )
+        conn.commit()
+
+    rep = client.get(f"/api/quiz/assignments/{aid}", headers=auth_headers)
+    assert rep.status_code == 200
+    rows_by_id = {x["attempt_id"]: x for x in rep.json()["attempts"]}
+    assert rows_by_id[att2]["status"] == "completed"
+    assert rows_by_id[att2]["completion_reason"] == "abandoned"
+
+    # Student 3: Teacher Force-Finish -> 'teacher_closed', then Teacher Delete
+    s3 = client.post(
+        f"/api/quiz/public/assignments/{code}/start",
+        json={"student_name": "Bobur", "student_class": "9-A"},
+    )
+    assert s3.status_code == 200
+    att3 = s3.json()["attempt_id"]
+
+    t_fin = client.post(
+        f"/api/quiz/assignments/{aid}/attempts/{att3}/finish",
+        headers=auth_headers,
+    )
+    assert t_fin.status_code == 200
+
+    rep2 = client.get(f"/api/quiz/assignments/{aid}", headers=auth_headers)
+    rows2 = {x["attempt_id"]: x for x in rep2.json()["attempts"]}
+    assert rows2[att3]["status"] == "completed"
+    assert rows2[att3]["completion_reason"] == "teacher_closed"
+
+    # CSV export includes 'Javob berilgan' and status labels
+    csv_r = client.get(f"/api/quiz/assignments/{aid}/export.csv?token={token}")
+    assert csv_r.status_code == 200
+    assert "Javob berilgan" in csv_r.text
+    assert "Muddatidan avval" in csv_r.text
+    assert "Chiqib ketgan" in csv_r.text
+    assert "1/4" in csv_r.text
+
+    t_del = client.delete(
+        f"/api/quiz/assignments/{aid}/attempts/{att3}",
+        headers=auth_headers,
+    )
+    assert t_del.status_code == 200
+    rep3 = client.get(f"/api/quiz/assignments/{aid}", headers=auth_headers)
+    assert all(x["attempt_id"] != att3 for x in rep3.json()["attempts"])
+
+    assert client.delete(f"/api/quiz/assignments/{aid}", headers=auth_headers).status_code == 200
+
+
 if __name__ == "__main__":
     test_catalog_integrity()
     test_distractor_variety()
     test_quiz_records_and_websocket_lifecycle()
     test_http_fallback_and_mixed_room()
     test_assignments_lifecycle()
+    test_assignment_pause_early_finish_and_auto_abandon()
     print("ALL QUIZ & WEBSOCKET TESTS PASSED!")

@@ -11,7 +11,6 @@ import {
   Gamepad2,
   GitCompare,
   Globe2,
-  Layers,
   Lock,
   LogIn,
   LogOut,
@@ -23,6 +22,7 @@ import {
   Swords,
 } from "lucide-react";
 import { AdminCuratorModal } from "@/components/AdminCuratorModal";
+import { AnalyticalLayersPanel } from "@/components/AnalyticalLayersPanel";
 import {
   BattlesDirectoryDrawer,
   type BattleDirectoryItem,
@@ -42,8 +42,6 @@ import { dateToJdn, jdnToDate } from "@/lib/jdn";
 import {
   useAtlasStore,
   type CompareMode,
-  type CultureFilter,
-  type LayerId,
   type ThemeMode,
 } from "@/store/useAtlasStore";
 
@@ -249,23 +247,6 @@ export default function ChronoAtlasApp() {
       </div>
     );
   }
-
-  const layerItems: {
-    id: LayerId;
-    labelKey:
-      | "layerPolities"
-      | "layerMilitary"
-      | "layerTrade"
-      | "layerDemographics"
-      | "layerCulture";
-    dot: string;
-  }[] = [
-    { id: "polities", labelKey: "layerPolities", dot: "#2563eb" },
-    { id: "military", labelKey: "layerMilitary", dot: "#dc2626" },
-    { id: "trade", labelKey: "layerTrade", dot: "#d97706" },
-    { id: "demographics", labelKey: "layerDemographics", dot: "#059669" },
-    { id: "culture", labelKey: "layerCulture", dot: "#9333ea" },
-  ];
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
@@ -540,130 +521,24 @@ export default function ChronoAtlasApp() {
             </div>
           )}
 
-          <div
-            className={`bg-white/95 dark:bg-slate-950/90 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden transition-all ${
-              layersDockOpen ? "w-60" : "w-auto"
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => setLayersDockOpen((o) => !o)}
-              className="w-full flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-200"
-            >
-              <span className="flex items-center gap-2">
-                <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                {t(lang, "layersTitle")}
-              </span>
-              <span className="text-slate-500">{layersDockOpen ? "−" : "+"}</span>
-            </button>
-
-            {layersDockOpen && (
-              <div className="p-3 pt-2 border-t border-slate-200 dark:border-slate-800/80 space-y-3 text-xs">
-                <div className="space-y-1.5">
-                  {layerItems.map((item) => {
-                    const locked = isGuest && item.id !== "polities";
-                    const checked = !locked && activeLayers.includes(item.id);
-                    return (
-                      <React.Fragment key={item.id}>
-                        <label
-                          onClick={(e) => {
-                            if (locked) {
-                              e.preventDefault();
-                              router.push("/pro?feature=layers");
-                            }
-                          }}
-                          className={`flex items-center justify-between cursor-pointer py-0.5 ${
-                            locked ? "opacity-75 hover:opacity-100" : ""
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 text-slate-800 dark:text-slate-200">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full"
-                              style={{ backgroundColor: item.dot }}
-                            />
-                            {t(lang, item.labelKey)}
-                          </span>
-                          {locked ? (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[9px] font-bold text-amber-700 dark:text-amber-300">
-                              <Lock className="w-2.5 h-2.5" />
-                              Pro
-                            </span>
-                          ) : (
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleLayer(item.id)}
-                              className="accent-blue-600 rounded"
-                            />
-                          )}
-                        </label>
-                        {item.id === "culture" && !locked && checked && (
-                          <div className="ml-4 flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                            {(
-                              [
-                                ["all", lang === "uz" ? "Barchasi" : "All"],
-                                ["religion", lang === "uz" ? "Dinlar" : "Religions"],
-                                ["language", lang === "uz" ? "Tillar" : "Languages"],
-                              ] as [CultureFilter, string][]
-                            ).map(([val, label]) => (
-                              <button
-                                key={val}
-                                type="button"
-                                onClick={() => setCultureFilter(val)}
-                                className={`flex-1 py-1 px-1.5 rounded-md text-[10px] font-semibold transition ${
-                                  cultureFilter === val
-                                    ? "bg-purple-600 text-white shadow-sm"
-                                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                                }`}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
-
-                {!isGuest && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLayersDockOpen(false);
-                      setBattlesOpen(true);
-                    }}
-                    className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-red-600/10 hover:bg-red-600/20 border border-red-500/30 text-[11px] font-bold text-red-700 dark:text-red-300 transition"
-                  >
-                    <Swords className="w-3.5 h-3.5" />
-                    <span>
-                      {lang === "uz"
-                        ? `Barcha janglar (${bundle?.military_events?.features?.length || 0}) →`
-                        : `All Battles (${bundle?.military_events?.features?.length || 0}) →`}
-                    </span>
-                  </button>
-                )}
-
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800/90 space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
-                  <div className="font-semibold text-slate-800 dark:text-slate-300 mb-1">
-                    {t(lang, "legendTitle")}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-0.5 bg-blue-600 dark:bg-blue-400 inline-block" />
-                    <span>{t(lang, "borderFixed")}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-1.5 bg-amber-500/60 blur-[1px] inline-block rounded" />
-                    <span>{t(lang, "borderNomadic")}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 border-t-2 border-dashed border-sky-600 dark:border-sky-300 inline-block" />
-                    <span>{t(lang, "borderVassal")}</span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
+          <AnalyticalLayersPanel
+            open={layersDockOpen}
+            onToggleOpen={() => setLayersDockOpen((o) => !o)}
+            lang={lang}
+            isGuest={isGuest}
+            jdn={primaryJdn}
+            bundle={bundle}
+            activeLayers={activeLayers}
+            cultureFilter={cultureFilter}
+            onToggleLayer={toggleLayer}
+            onSetActiveLayers={setActiveLayers}
+            onSetCultureFilter={setCultureFilter}
+            onOpenBattles={() => {
+              setLayersDockOpen(false);
+              setBattlesOpen(true);
+            }}
+            onLockedClick={() => router.push("/pro?feature=layers")}
+          />
         </div>
 
         {/* Center Map Canvas Container */}

@@ -20,9 +20,17 @@ import {
   ShieldAlert,
   SplitSquareHorizontal,
   Sun,
+  Swords,
 } from "lucide-react";
 import { AdminCuratorModal } from "@/components/AdminCuratorModal";
-import { HistoricalMapView } from "@/components/HistoricalMapView";
+import {
+  BattlesDirectoryDrawer,
+  type BattleDirectoryItem,
+} from "@/components/BattlesDirectoryDrawer";
+import {
+  HistoricalMapView,
+  type FocusedMilitaryEvent,
+} from "@/components/HistoricalMapView";
 import { InspectorDrawer, type SpatialDiffResult } from "@/components/InspectorDrawer";
 import { LoginModal } from "@/components/LoginModal";
 import { TimelineScrubber } from "@/components/TimelineScrubber";
@@ -84,6 +92,9 @@ export default function ChronoAtlasApp() {
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [layersDockOpen, setLayersDockOpen] = useState(false);
+  const [battlesOpen, setBattlesOpen] = useState(false);
+  const [focusedMilitaryEvent, setFocusedMilitaryEvent] =
+    useState<FocusedMilitaryEvent | null>(null);
 
   // Restore saved theme & auth token on mount
   useEffect(() => {
@@ -202,6 +213,31 @@ export default function ChronoAtlasApp() {
     setActiveLayers,
     setPrimaryJdn,
   ]);
+
+  const handleSelectBattle = (item: BattleDirectoryItem) => {
+    if (!activeLayers.includes("military")) {
+      setActiveLayers([...activeLayers, "military"]);
+    }
+    if (compareMode !== "none") {
+      setCompareMode("none");
+    }
+    setPrimaryJdn(item.focus_jdn);
+    setFocusedMilitaryEvent({
+      id: item.id,
+      lng: item.lng,
+      lat: item.lat,
+      name_uz: item.name_uz,
+      name_en: item.name_en,
+      outcome_uz: item.outcome_uz,
+      outcome_en: item.outcome_en,
+      belligerents: item.belligerents,
+      event_type: item.event_type,
+      seq: Date.now(),
+    });
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setBattlesOpen(false);
+    }
+  };
 
   if (!authChecked) {
     return (
@@ -334,6 +370,27 @@ export default function ChronoAtlasApp() {
             <Gamepad2 className="w-3.5 h-3.5" />
             <span>{t(lang, "quizBtn")}</span>
           </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (isGuest) {
+                router.push("/pro?feature=layers");
+                return;
+              }
+              setLayersDockOpen(false);
+              setBattlesOpen((o) => !o);
+            }}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition ${
+              battlesOpen && !isGuest
+                ? "bg-red-600 border-red-600 text-white shadow-sm"
+                : "bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+            }`}
+          >
+            <Swords className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
+            <span>{lang === "uz" ? "Janglar" : "Battles"}</span>
+            {isGuest && <Lock className="w-3 h-3 text-amber-500" />}
+          </button>
 
           <button
             type="button"
@@ -541,6 +598,24 @@ export default function ChronoAtlasApp() {
                   })}
                 </div>
 
+                {!isGuest && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLayersDockOpen(false);
+                      setBattlesOpen(true);
+                    }}
+                    className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-red-600/10 hover:bg-red-600/20 border border-red-500/30 text-[11px] font-bold text-red-700 dark:text-red-300 transition"
+                  >
+                    <Swords className="w-3.5 h-3.5" />
+                    <span>
+                      {lang === "uz"
+                        ? `Barcha janglar (${bundle?.military_events?.features?.length || 0}) →`
+                        : `All Battles (${bundle?.military_events?.features?.length || 0}) →`}
+                    </span>
+                  </button>
+                )}
+
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800/90 space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
                   <div className="font-semibold text-slate-800 dark:text-slate-300 mb-1">
                     {t(lang, "legendTitle")}
@@ -678,6 +753,7 @@ export default function ChronoAtlasApp() {
               notes={notes}
               adminVertices={adminVertices}
               selectedPolitySlug={selectedPolitySlug}
+              focusedMilitaryEvent={focusedMilitaryEvent}
               camera={camera}
               onCameraMove={setCamera}
               onSelectPolity={setSelectedPolitySlug}
@@ -687,6 +763,17 @@ export default function ChronoAtlasApp() {
             />
           )}
         </div>
+
+        {/* Floating Left-Side Battles & Campaigns Directory Drawer */}
+        {!isGuest && (
+          <BattlesDirectoryDrawer
+            open={battlesOpen}
+            onClose={() => setBattlesOpen(false)}
+            militaryEvents={bundle?.military_events || null}
+            selectedBattleId={focusedMilitaryEvent?.id || null}
+            onSelectBattle={handleSelectBattle}
+          />
+        )}
 
         {/* Floating Right-Side Pop-up Inspector Card (opens on polity click or Diff mode) */}
         <InspectorDrawer

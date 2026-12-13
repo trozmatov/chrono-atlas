@@ -35,6 +35,19 @@ interface ResearchNotePin {
   lat: number;
 }
 
+export interface FocusedMilitaryEvent {
+  id: string;
+  lng: number;
+  lat: number;
+  name_uz: string;
+  name_en: string;
+  outcome_uz: string;
+  outcome_en: string;
+  belligerents: string;
+  event_type: string;
+  seq: number;
+}
+
 interface HistoricalMapViewProps {
   instanceId: string;
   jdn: number;
@@ -47,6 +60,7 @@ interface HistoricalMapViewProps {
   notes?: ResearchNotePin[];
   adminVertices?: [number, number][];
   selectedPolitySlug: string | null;
+  focusedMilitaryEvent?: FocusedMilitaryEvent | null;
   camera: CameraState;
   onCameraMove?: (cam: CameraState) => void;
   onSelectPolity?: (slug: string) => void;
@@ -100,6 +114,7 @@ export function HistoricalMapView({
   notes = [],
   adminVertices = [],
   selectedPolitySlug,
+  focusedMilitaryEvent,
   camera,
   onCameraMove,
   onSelectPolity,
@@ -114,6 +129,7 @@ export function HistoricalMapView({
   const readyRef = useRef(false);
   const suppressMoveRef = useRef(false);
   const loadedChunkIdRef = useRef<string | null>(null);
+  const activePopupRef = useRef<maplibregl.Popup | null>(null);
 
   const bundleRef = useRef(bundle);
   bundleRef.current = bundle;
@@ -467,10 +483,31 @@ export function HistoricalMapView({
         type: "circle",
         source: "military",
         paint: {
-          "circle-radius": 6,
+          "circle-radius": 6.5,
           "circle-color": "#ef4444",
           "circle-stroke-color": "#fef2f2",
           "circle-stroke-width": 2,
+        },
+      });
+
+      map.addLayer({
+        id: "military-battle-labels",
+        type: "symbol",
+        source: "military",
+        minzoom: 3.4,
+        layout: {
+          "text-field": ["get", latestStateRef.current.lang === "uz" ? "name_uz" : "name_en"],
+          "text-font": ["Open Sans Regular"],
+          "text-size": 11,
+          "text-offset": [0, 1.1],
+          "text-anchor": "top",
+          "text-max-width": 11,
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "#fecaca",
+          "text-halo-color": "#081221",
+          "text-halo-width": 1.6,
         },
       });
 
@@ -598,6 +635,19 @@ export function HistoricalMapView({
       });
     });
 
+    map.on("mousemove", (e) => {
+      const hoverHits = map.queryRenderedFeatures(e.point, {
+        layers: [
+          "military-battles",
+          "military-campaigns",
+          "demographics-circles",
+          "trade-lines",
+          "polities-fill",
+        ],
+      });
+      map.getCanvas().style.cursor = hoverHits.length > 0 ? "pointer" : "";
+    });
+
     map.on("click", (e) => {
       if (coordClickRef.current) {
         const consumed = coordClickRef.current({
@@ -631,7 +681,8 @@ export function HistoricalMapView({
         } catch {
           // ignore
         }
-        new maplibregl.Popup({ closeButton: true, maxWidth: "310px" })
+        activePopupRef.current?.remove();
+        activePopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "310px" })
           .setLngLat(e.lngLat)
           .setHTML(
             `<div style="color:#0f172a;font-size:12px;line-height:1.4">
@@ -656,7 +707,8 @@ export function HistoricalMapView({
           latestStateRef.current.lang === "uz"
             ? cp.outcome_uz || cp.outcome_en || ""
             : cp.outcome_en || cp.outcome_uz || "";
-        new maplibregl.Popup({ closeButton: true, maxWidth: "300px" })
+        activePopupRef.current?.remove();
+        activePopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "300px" })
           .setLngLat(e.lngLat)
           .setHTML(
             `<div style="color:#0f172a;font-size:12px;line-height:1.4">
@@ -735,6 +787,8 @@ export function HistoricalMapView({
     });
 
     return () => {
+      activePopupRef.current?.remove();
+      activePopupRef.current = null;
       readyRef.current = false;
       map.remove();
       mapRef.current = null;
@@ -781,6 +835,14 @@ export function HistoricalMapView({
       map.setPaintProperty("polity-labels", "text-color", p.labelText);
       map.setPaintProperty("polity-labels", "text-halo-color", p.labelHalo);
     }
+    if (map.getLayer("military-battle-labels")) {
+      map.setPaintProperty(
+        "military-battle-labels",
+        "text-color",
+        activeTheme === "light" ? "#991b1b" : "#fecaca"
+      );
+      map.setPaintProperty("military-battle-labels", "text-halo-color", p.labelHalo);
+    }
     if (map.getLayer("polities-vassal-border")) {
       map.setPaintProperty("polities-vassal-border", "line-color", [
         "case",
@@ -823,6 +885,7 @@ export function HistoricalMapView({
 
     setVis("military-campaigns", showMilitary);
     setVis("military-battles", showMilitary);
+    setVis("military-battle-labels", showMilitary);
     setVis("trade-lines", showTrade);
     setVis("demographics-circles", showDemo);
     setVis("culture-fill", showCulture);
@@ -860,9 +923,19 @@ export function HistoricalMapView({
       "military-battles",
       jdnFilter(cur.jdn, ["==", ["geometry-type"], "Point"])
     );
+    map.setFilter(
+      "military-battle-labels",
+      jdnFilter(cur.jdn, ["==", ["geometry-type"], "Point"])
+    );
 
     if (map.getLayer("polity-labels")) {
       map.setLayoutProperty("polity-labels", "text-field", [
+        "get",
+        cur.lang === "uz" ? "name_uz" : "name_en",
+      ]);
+    }
+    if (map.getLayer("military-battle-labels")) {
+      map.setLayoutProperty("military-battle-labels", "text-field", [
         "get",
         cur.lang === "uz" ? "name_uz" : "name_en",
       ]);
@@ -924,6 +997,45 @@ export function HistoricalMapView({
     if (!map || !readyRef.current) return;
     map.setProjection({ type: projectionMode });
   }, [projectionMode]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current || !focusedMilitaryEvent) return;
+    const ev = focusedMilitaryEvent;
+    map.flyTo({
+      center: [ev.lng, ev.lat],
+      zoom: ev.event_type === "campaign" ? 4.2 : 5.6,
+      duration: 950,
+      essential: true,
+    });
+
+    const isUz = latestStateRef.current.lang === "uz";
+    const title = isUz ? ev.name_uz || ev.name_en : ev.name_en || ev.name_uz;
+    const outcome = isUz ? ev.outcome_uz || ev.outcome_en : ev.outcome_en || ev.outcome_uz;
+    const icon = ev.event_type === "campaign" ? "🚩" : "⚔️";
+    let bellStr = "";
+    try {
+      const parsed = JSON.parse(ev.belligerents || "[]");
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        bellStr = `<div style="margin-top:3px;font-size:11px;color:#b91c1c;font-weight:600">${parsed.join(
+          " vs "
+        )}</div>`;
+      }
+    } catch {
+      // ignore
+    }
+
+    activePopupRef.current?.remove();
+    activePopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "320px" })
+      .setLngLat([ev.lng, ev.lat])
+      .setHTML(
+        `<div style="color:#0f172a;font-size:12px;line-height:1.45">
+          <strong>${icon} ${title}</strong>${bellStr}
+          ${outcome ? `<div style="color:#475569;margin-top:3px">${outcome}</div>` : ""}
+        </div>`
+      )
+      .addTo(map);
+  }, [focusedMilitaryEvent]);
 
   useEffect(() => {
     const map = mapRef.current;

@@ -12,6 +12,7 @@ from pyproj import Transformer
 from shapely.geometry import GeometryCollection, MultiPolygon, Polygon, mapping, shape
 from shapely.ops import transform, unary_union
 
+from app.core.jdn import jdn_to_date
 from app.core.security import hash_password, verify_password
 from app.services.analytical_layers_catalog import (
     get_curated_cultural_layers,
@@ -509,6 +510,12 @@ class PlatformStore:
                     "name_uz": m["name_uz"],
                     "name_en": m["name_en"],
                     "event_type": m["event_type"],
+                    "event_year": (
+                        m["event_year"]
+                        if m.get("event_year") is not None
+                        else jdn_to_date((m["start_jdn"] + m["end_jdn"]) // 2).year
+                    ),
+                    "focus_jdn": m.get("focus_jdn") or ((m["start_jdn"] + m["end_jdn"]) // 2),
                     "start_jdn": m["start_jdn"],
                     "end_jdn": m["end_jdn"],
                     "belligerents": json.dumps(m.get("belligerents", [])),

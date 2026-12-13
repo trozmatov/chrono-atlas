@@ -33,7 +33,7 @@ const FEATURE_REASONS: Record<string, { title: string; desc: string }> = {
   },
   layers: {
     title: "Tahliliy qatlamlar Pro versiyada ochiq",
-    desc: "Bepul rejimda faqat «Siyosat va Sulolalar» qatlami ko'rinadi. 60+ Harbiy yurish va janglar, 12+ Savdo yo'llari, Demografiya/YaIM nuqtalari va Din-Tillar areallari Pro versiyada ishlaydi.",
+    desc: "Bepul rejimda faqat «Siyosat va Sulolalar» qatlami ko'rinadi. 180+ Harbiy yurish va janglar, 15+ Savdo yo'llari, Demografiya/YaIM nuqtalari va Din-Tillar areallari Pro versiyada ishlaydi.",
   },
   compare: {
     title: "Taqqoslash vositalari Pro versiyada ishlaydi",
@@ -82,7 +82,7 @@ const COMPARISON_ROWS: {
   {
     feature: "Tahliliy qatlamlar",
     free: "Faqat Siyosat va Sulolalar",
-    pro: "60+ jang/yurish, Savdo yo'llari, Demografiya, Din va Tillar",
+    pro: "180+ jang/yurish, Savdo yo'llari, Demografiya, Din va Tillar",
     freeAvailable: true,
   },
   {
@@ -297,7 +297,7 @@ function ProPageContent() {
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span><strong>60+ harbiy jang/yurish</strong>, Savdo yo&apos;llari, Demografiya va Din/Tillar</span>
+                  <span><strong>180+ harbiy jang/yurish</strong>, Savdo yo&apos;llari, Demografiya va Din/Tillar</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />

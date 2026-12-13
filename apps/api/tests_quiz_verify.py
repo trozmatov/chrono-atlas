@@ -649,9 +649,14 @@ def test_guest_demo_access_control() -> None:
     assert pro_bundle.status_code == 200
     pb = pro_bundle.json()
     mil_feats = pb["military_events"]["features"]
-    assert len(mil_feats) >= 50
-    geom_types = {f["geometry"]["type"] for f in mil_feats}
-    assert "Point" in geom_types and "LineString" in geom_types
+    assert len(mil_feats) >= 160
+    pts_cnt = sum(1 for f in mil_feats if f["geometry"]["type"] == "Point")
+    lines_cnt = sum(1 for f in mil_feats if f["geometry"]["type"] == "LineString")
+    assert pts_cnt >= 140 and lines_cnt >= 20
+    assert all(
+        "focus_jdn" in f["properties"] and "event_year" in f["properties"]
+        for f in mil_feats
+    )
     assert len(pb["trade_routes"]["features"]) >= 12
     assert len(pb["demographics_points"]["features"]) >= 35
     assert len(pb["cultural_layers"]["features"]) >= 12

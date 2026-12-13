@@ -107,10 +107,13 @@ def get_me(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
 
 @app.get("/api/atlas/bundle")
 def get_atlas_bundle(
-    _user: Optional[dict[str, Any]] = Depends(get_optional_user),
+    user: Optional[dict[str, Any]] = Depends(get_optional_user),
 ) -> dict[str, Any]:
     """Return temporal GeoJSON layers, 1551 polities metadata, and initial 1300-1500 epoch chunk."""
-    return store.get_geojson_bundle(initial_chunk="epoch_6")
+    return store.get_geojson_bundle(
+        initial_chunk="epoch_6",
+        include_analytical_layers=(user is not None),
+    )
 
 
 @app.get("/api/atlas/epochs/{chunk_id}")

@@ -32,6 +32,7 @@ export function TimelineScrubber() {
     token,
     user,
     lang,
+    projectionMode,
     primaryJdn,
     compareJdn,
     compareMode,
@@ -43,6 +44,7 @@ export function TimelineScrubber() {
 
   const router = useRouter();
   const isGuest = !token || !user;
+  const globeLocked = isGuest && projectionMode === "globe";
 
   const [playing, setPlaying] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -51,11 +53,22 @@ export function TimelineScrubber() {
   const [editingYear, setEditingYear] = useState(false);
   const [yearDraft, setYearDraft] = useState("");
 
+  useEffect(() => {
+    if (globeLocked && playing) {
+      setPlaying(false);
+    }
+  }, [globeLocked, playing]);
+
   const activeJdn =
     editingTarget === "compare" && compareMode !== "none" ? compareJdn : primaryJdn;
   const activeParts = jdnToDate(activeJdn);
 
   const applyStep = (dir: 1 | -1, fromPlay = false) => {
+    if (globeLocked) {
+      if (fromPlay) setPlaying(false);
+      else router.push("/pro?feature=globe");
+      return;
+    }
     const targetJdn =
       editingTarget === "compare" && compareMode !== "none" ? compareJdn : primaryJdn;
     const setter =
@@ -132,6 +145,10 @@ export function TimelineScrubber() {
   }, [primaryJdn, compareJdn, stepUnit, editingTarget, compareMode]);
 
   const handleSliderChange = (rawYear: number) => {
+    if (globeLocked) {
+      router.push("/pro?feature=globe");
+      return;
+    }
     const safeYear = normalizeHistoricalYear(rawYear);
     if (isGuest && !isYearAllowedInDemo(safeYear)) {
       router.push("/pro?feature=timeline");
@@ -185,6 +202,15 @@ export function TimelineScrubber() {
                   B
                 </button>
               </div>
+            ) : globeLocked ? (
+              <Link
+                href="/pro?feature=globe"
+                className="text-[10px] font-bold text-amber-600 dark:text-amber-300 hover:underline flex items-center gap-1"
+                title="3D Globus demo rejimida faqat 1402-yilda ishlaydi"
+              >
+                <Crown className="w-3 h-3 shrink-0" />
+                <span>3D: 1402</span>
+              </Link>
             ) : isGuest ? (
               <Link
                 href="/pro?feature=timeline"
@@ -332,12 +358,17 @@ export function TimelineScrubber() {
                   activeParts.year >= ep.startYear && activeParts.year <= ep.endYear;
                 const shortLabel = SHORT_EPOCH_LABELS[ep.id];
                 const eraAllowed =
-                  !isGuest || !(ep.endYear < DEMO_MIN_YEAR || ep.startYear > DEMO_MAX_YEAR);
+                  !globeLocked &&
+                  (!isGuest || !(ep.endYear < DEMO_MIN_YEAR || ep.startYear > DEMO_MAX_YEAR));
                 return (
                   <button
                     key={ep.id}
                     type="button"
                     onClick={() => {
+                      if (globeLocked) {
+                        router.push("/pro?feature=globe");
+                        return;
+                      }
                       if (!eraAllowed) {
                         router.push("/pro?feature=timeline");
                         return;

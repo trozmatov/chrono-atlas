@@ -432,17 +432,21 @@ export function HistoricalMapView({
             "interpolate",
             ["linear"],
             ["get", "population_est"],
-            1_000_000,
-            7,
-            25_000_000,
-            16,
-            150_000_000,
-            28,
+            100_000,
+            6,
+            500_000,
+            10,
+            2_000_000,
+            15,
+            10_000_000,
+            21,
+            30_000_000,
+            27,
           ],
           "circle-color": "#10b981",
-          "circle-opacity": 0.35,
-          "circle-stroke-color": "#34d399",
-          "circle-stroke-width": 1.6,
+          "circle-opacity": 0.42,
+          "circle-stroke-color": "#059669",
+          "circle-stroke-width": 1.8,
         },
       });
 
@@ -608,12 +612,111 @@ export function HistoricalMapView({
       });
       if (battleFeatures.length > 0) {
         const bp = battleFeatures[0].properties || {};
+        const title =
+          latestStateRef.current.lang === "uz"
+            ? bp.name_uz || bp.name_en
+            : bp.name_en || bp.name_uz;
+        const outcome =
+          latestStateRef.current.lang === "uz"
+            ? bp.outcome_uz || bp.outcome_en || ""
+            : bp.outcome_en || bp.outcome_uz || "";
+        let bellStr = "";
+        try {
+          const parsed = JSON.parse(String(bp.belligerents || "[]"));
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            bellStr = `<div style="margin-top:3px;font-size:11px;color:#b91c1c;font-weight:600">${parsed.join(
+              " vs "
+            )}</div>`;
+          }
+        } catch {
+          // ignore
+        }
+        new maplibregl.Popup({ closeButton: true, maxWidth: "310px" })
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div style="color:#0f172a;font-size:12px;line-height:1.4">
+              <strong>⚔️ ${title}</strong>${bellStr}
+              <div style="color:#475569;margin-top:3px">${outcome}</div>
+            </div>`
+          )
+          .addTo(map);
+        return;
+      }
+
+      const campaignFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["military-campaigns"],
+      });
+      if (campaignFeatures.length > 0) {
+        const cp = campaignFeatures[0].properties || {};
+        const title =
+          latestStateRef.current.lang === "uz"
+            ? cp.name_uz || cp.name_en
+            : cp.name_en || cp.name_uz;
+        const outcome =
+          latestStateRef.current.lang === "uz"
+            ? cp.outcome_uz || cp.outcome_en || ""
+            : cp.outcome_en || cp.outcome_uz || "";
         new maplibregl.Popup({ closeButton: true, maxWidth: "300px" })
           .setLngLat(e.lngLat)
           .setHTML(
             `<div style="color:#0f172a;font-size:12px;line-height:1.4">
-              <strong>⚔️ ${bp.name_uz || bp.name_en}</strong><br/>
-              <span style="color:#475569">${bp.outcome_uz || bp.outcome_en || ""}</span>
+              <strong>🚩 ${title}</strong>
+              <div style="color:#475569;margin-top:3px">${outcome}</div>
+            </div>`
+          )
+          .addTo(map);
+        return;
+      }
+
+      const demoFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["demographics-circles"],
+      });
+      if (demoFeatures.length > 0) {
+        const dp = demoFeatures[0].properties || {};
+        const isUz = latestStateRef.current.lang === "uz";
+        const title = isUz ? dp.name_uz || dp.name_en : dp.name_en || dp.name_uz;
+        const popVal = Number(dp.population_est || 0).toLocaleString();
+        const gdpVal = Number(dp.gdp_millions || 0).toLocaleString();
+        const urbVal = dp.urbanization_rate ?? 0;
+        new maplibregl.Popup({ closeButton: true, maxWidth: "280px" })
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div style="color:#0f172a;font-size:12px;line-height:1.45">
+              <strong>🏙️ ${title}</strong>
+              <div style="margin-top:4px;color:#334155">
+                <div>${isUz ? "Aholisi" : "Population"}: <strong>${popVal}</strong></div>
+                <div>${isUz ? "YaIM" : "Est. GDP"}: <strong>$${gdpVal}M</strong></div>
+                <div>${isUz ? "Urbanizatsiya" : "Urbanization"}: <strong>${urbVal}%</strong></div>
+              </div>
+            </div>`
+          )
+          .addTo(map);
+        return;
+      }
+
+      const tradeFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["trade-lines"],
+      });
+      if (tradeFeatures.length > 0) {
+        const tp = tradeFeatures[0].properties || {};
+        const isUz = latestStateRef.current.lang === "uz";
+        const title = isUz ? tp.name_uz || tp.name_en : tp.name_en || tp.name_uz;
+        const goods = isUz ? tp.commodities_uz : tp.commodities_en;
+        const kindLabel =
+          tp.route_type === "maritime"
+            ? isUz
+              ? "Dengiz yo'li"
+              : "Maritime Route"
+            : isUz
+            ? "Quruqlik yo'li"
+            : "Overland Route";
+        new maplibregl.Popup({ closeButton: true, maxWidth: "300px" })
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div style="color:#0f172a;font-size:12px;line-height:1.45">
+              <strong>🐪 ${title}</strong>
+              <div style="font-size:11px;color:#b45309;font-weight:600;margin-top:2px">${kindLabel}</div>
+              ${goods ? `<div style="color:#475569;margin-top:3px">${goods}</div>` : ""}
             </div>`
           )
           .addTo(map);

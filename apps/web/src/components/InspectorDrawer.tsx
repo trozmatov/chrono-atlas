@@ -135,6 +135,7 @@ export function InspectorDrawer({ politiesMeta, diffResult }: InspectorDrawerPro
     token,
     user,
     lang,
+    projectionMode,
     primaryJdn,
     compareMode,
     diffPolitySlug,
@@ -548,6 +549,10 @@ export function InspectorDrawer({ politiesMeta, diffResult }: InspectorDrawerPro
                       <button
                         type="button"
                         onClick={() => {
+                          if (isGuest && projectionMode === "globe") {
+                            router.push("/pro?feature=globe");
+                            return;
+                          }
                           const midJdn = Math.round((r.reign_start_jdn + r.reign_end_jdn) / 2);
                           if (isGuest && !isYearAllowedInDemo(jdnToDate(midJdn).year)) {
                             router.push("/pro?feature=timeline");
@@ -640,6 +645,10 @@ export function InspectorDrawer({ politiesMeta, diffResult }: InspectorDrawerPro
                   key={ev.id}
                   type="button"
                   onClick={() => {
+                    if (isGuest && projectionMode === "globe") {
+                      router.push("/pro?feature=globe");
+                      return;
+                    }
                     if (isGuest && !isYearAllowedInDemo(jdnToDate(ev.start_jdn).year)) {
                       router.push("/pro?feature=timeline");
                       return;

@@ -1,5 +1,6 @@
 export const DEMO_MIN_YEAR = 1300;
 export const DEMO_MAX_YEAR = 1750;
+export const DEMO_GLOBE_YEAR = 1402;
 export const DEMO_ALLOWED_QUIZ_REGIONS: readonly string[] = ["uzbekistan", "europe"];
 export const DEMO_QUIZ_QUESTION_LIMIT = 5;
 

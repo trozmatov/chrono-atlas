@@ -27,6 +27,14 @@ const FEATURE_REASONS: Record<string, { title: string; desc: string }> = {
     title: "Barcha tarixiy davrlar Pro versiyada ochiq",
     desc: "Bepul (Demo) rejimda faqat 1300–1750-yillar (Amir Temur va o'rta asrlar) ko'rsatiladi. Mil. avv. 3400-yildan 2026-yilgacha bo'lgan barcha 10 ta epoxani ko'rish uchun Pro hisob kerak.",
   },
+  globe: {
+    title: "Barcha davrlarda 3D Globus Pro versiyada ochiq",
+    desc: "Bepul rejimda 3D Globus faqat 1402-yil holatida ishlaydi. Istalgan tarixiy yil va epoxani 3D globusda aylantirish uchun Pro hisob kerak.",
+  },
+  layers: {
+    title: "Tahliliy qatlamlar Pro versiyada ochiq",
+    desc: "Bepul rejimda faqat «Siyosat va Sulolalar» qatlami ko'rinadi. 60+ Harbiy yurish va janglar, 12+ Savdo yo'llari, Demografiya/YaIM nuqtalari va Din-Tillar areallari Pro versiyada ishlaydi.",
+  },
   compare: {
     title: "Taqqoslash vositalari Pro versiyada ishlaydi",
     desc: "Ikki davrni Yonma-yon (Split), Pardali (Swipe) va Hududiy o'zgarish (Spatial Diff) rejimlarida solishtirish Pro foydalanuvchilar uchun ochiq.",
@@ -66,9 +74,15 @@ const COMPARISON_ROWS: {
     freeAvailable: true,
   },
   {
-    feature: "2D Xarita va 3D Globus ko'rinishi",
-    free: "To'liq ochiq",
-    pro: "To'liq ochiq",
+    feature: "3D Globus ko'rinishi",
+    free: "Faqat 1402-yil holatida",
+    pro: "Barcha davrlarda cheklovsiz 3D Globus",
+    freeAvailable: true,
+  },
+  {
+    feature: "Tahliliy qatlamlar",
+    free: "Faqat Siyosat va Sulolalar",
+    pro: "60+ jang/yurish, Savdo yo'llari, Demografiya, Din va Tillar",
     freeAvailable: true,
   },
   {
@@ -223,7 +237,7 @@ function ProPageContent() {
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>2D Xarita + 3D Globus, davlat ma&apos;lumotlari va hukmdorlar</span>
+                  <span>2D Xarita + <strong>3D Globus (faqat 1402-yil)</strong>, faqat Siyosat va Sulolalar</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -283,7 +297,11 @@ function ProPageContent() {
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>Taqqoslash: Yonma-yon, Pardali (Swipe) va Hududiy o&apos;zgarish (Diff km²)</span>
+                  <span><strong>60+ harbiy jang/yurish</strong>, Savdo yo&apos;llari, Demografiya va Din/Tillar</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>Barcha davrlarda cheklovsiz <strong>3D Globus</strong> + Taqqoslash (Swipe/Diff)</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />

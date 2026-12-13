@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -28,7 +28,7 @@ import { LoginModal } from "@/components/LoginModal";
 import { TimelineScrubber } from "@/components/TimelineScrubber";
 import { WorkspaceModal, type SavedNote } from "@/components/WorkspaceModal";
 import { apiFetch, type AtlasBundle, type AuthUser } from "@/lib/api";
-import { isYearAllowedInDemo } from "@/lib/demoConfig";
+import { DEMO_GLOBE_YEAR, isYearAllowedInDemo } from "@/lib/demoConfig";
 import { t } from "@/lib/i18n";
 import { dateToJdn, jdnToDate } from "@/lib/jdn";
 import {
@@ -65,6 +65,7 @@ export default function ChronoAtlasApp() {
     setPrimaryJdn,
     setCompareMode,
     toggleLayer,
+    setActiveLayers,
     setSelectedPolitySlug,
     setCamera,
     setPendingNoteCoords,
@@ -73,6 +74,7 @@ export default function ChronoAtlasApp() {
   } = useAtlasStore();
 
   const router = useRouter();
+  const guestInitDoneRef = useRef(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [bundle, setBundle] = useState<AtlasBundle | null>(null);
@@ -165,13 +167,41 @@ export default function ChronoAtlasApp() {
   const isGuest = !token || !user;
 
   useEffect(() => {
+    if (!authChecked) return;
+    if (isGuest && !guestInitDoneRef.current) {
+      guestInitDoneRef.current = true;
+      if (projectionMode !== "mercator") setProjectionMode("mercator");
+      setActiveLayers(["polities"]);
+    } else if (!isGuest) {
+      guestInitDoneRef.current = false;
+    }
+  }, [authChecked, isGuest, projectionMode, setProjectionMode, setActiveLayers]);
+
+  useEffect(() => {
     if (!authChecked || !isGuest) return;
     if (compareMode !== "none") setCompareMode("none");
-    const yr = jdnToDate(primaryJdn).year;
-    if (!isYearAllowedInDemo(yr)) {
-      setPrimaryJdn(dateToJdn(1402, 7, 20));
+    if (activeLayers.length !== 1 || activeLayers[0] !== "polities") {
+      setActiveLayers(["polities"]);
     }
-  }, [authChecked, isGuest, compareMode, primaryJdn, setCompareMode, setPrimaryJdn]);
+    const yr = jdnToDate(primaryJdn).year;
+    if (projectionMode === "globe") {
+      if (yr !== DEMO_GLOBE_YEAR) {
+        setPrimaryJdn(dateToJdn(DEMO_GLOBE_YEAR, 7, 20));
+      }
+    } else if (!isYearAllowedInDemo(yr)) {
+      setPrimaryJdn(dateToJdn(DEMO_GLOBE_YEAR, 7, 20));
+    }
+  }, [
+    authChecked,
+    isGuest,
+    compareMode,
+    activeLayers,
+    projectionMode,
+    primaryJdn,
+    setCompareMode,
+    setActiveLayers,
+    setPrimaryJdn,
+  ]);
 
   if (!authChecked) {
     return (
@@ -236,7 +266,12 @@ export default function ChronoAtlasApp() {
             </button>
             <button
               type="button"
-              onClick={() => setProjectionMode("globe")}
+              onClick={() => {
+                setProjectionMode("globe");
+                if (isGuest) {
+                  setPrimaryJdn(dateToJdn(DEMO_GLOBE_YEAR, 7, 20));
+                }
+              }}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
                 projectionMode === "globe"
                   ? "bg-blue-600 text-white shadow-sm"
@@ -245,6 +280,11 @@ export default function ChronoAtlasApp() {
             >
               <Globe2 className="w-3.5 h-3.5" />
               <span>{t(lang, "projection3D")}</span>
+              {isGuest && (
+                <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold">
+                  1402
+                </span>
+              )}
             </button>
           </div>
 
@@ -461,11 +501,20 @@ export default function ChronoAtlasApp() {
               <div className="p-3 pt-2 border-t border-slate-200 dark:border-slate-800/80 space-y-3 text-xs">
                 <div className="space-y-1.5">
                   {layerItems.map((item) => {
-                    const checked = activeLayers.includes(item.id);
+                    const locked = isGuest && item.id !== "polities";
+                    const checked = !locked && activeLayers.includes(item.id);
                     return (
                       <label
                         key={item.id}
-                        className="flex items-center justify-between cursor-pointer py-0.5"
+                        onClick={(e) => {
+                          if (locked) {
+                            e.preventDefault();
+                            router.push("/pro?feature=layers");
+                          }
+                        }}
+                        className={`flex items-center justify-between cursor-pointer py-0.5 ${
+                          locked ? "opacity-75 hover:opacity-100" : ""
+                        }`}
                       >
                         <span className="flex items-center gap-2 text-slate-800 dark:text-slate-200">
                           <span
@@ -474,12 +523,19 @@ export default function ChronoAtlasApp() {
                           />
                           {t(lang, item.labelKey)}
                         </span>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleLayer(item.id)}
-                          className="accent-blue-600 rounded"
-                        />
+                        {locked ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[9px] font-bold text-amber-700 dark:text-amber-300">
+                            <Lock className="w-2.5 h-2.5" />
+                            Pro
+                          </span>
+                        ) : (
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleLayer(item.id)}
+                            className="accent-blue-600 rounded"
+                          />
+                        )}
                       </label>
                     );
                   })}
@@ -509,6 +565,15 @@ export default function ChronoAtlasApp() {
 
         {/* Center Map Canvas Container */}
         <div className="flex-1 relative min-w-0 h-full">
+          {isGuest && projectionMode === "globe" && (
+            <Link
+              href="/pro?feature=globe"
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/95 dark:bg-slate-900/95 border border-amber-500/60 shadow-lg text-xs font-bold text-amber-700 dark:text-amber-300 hover:scale-[1.02] transition backdrop-blur"
+            >
+              <Crown className="w-3.5 h-3.5 shrink-0" />
+              <span>3D Globus (Demo — faqat 1402-yil) • Barcha yillar uchun Pro →</span>
+            </Link>
+          )}
           {compareMode === "split" ? (
             <div className="w-full h-full grid grid-cols-2 divide-x-2 divide-amber-500/70">
               <HistoricalMapView

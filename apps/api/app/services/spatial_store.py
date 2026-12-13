@@ -13,6 +13,12 @@ from shapely.geometry import GeometryCollection, MultiPolygon, Polygon, mapping,
 from shapely.ops import transform, unary_union
 
 from app.core.security import hash_password, verify_password
+from app.services.analytical_layers_catalog import (
+    get_curated_cultural_layers,
+    get_curated_demographics,
+    get_curated_military_events,
+    get_curated_trade_routes,
+)
 from app.services.rulers_catalog import CURATED_RULERS, fetch_wikidata_rulers
 from app.services.wikipedia_rulers import fetch_wikipedia_rulers
 
@@ -346,6 +352,34 @@ class PlatformStore:
                 cit_by_code[oc["short_code"]] = oc
             base_data["citations"] = list(cit_by_code.values())
 
+        # Merge rich curated multi-era analytical layers (deduplicated)
+        mil_by_id = {m["id"]: m for m in base_data.get("military_events", [])}
+        for cm in get_curated_military_events():
+            mil_by_id.setdefault(cm["id"], cm)
+        base_data["military_events"] = list(mil_by_id.values())
+
+        route_by_id = {r["id"]: r for r in base_data.get("trade_routes", [])}
+        for cr in get_curated_trade_routes():
+            route_by_id.setdefault(cr["id"], cr)
+        base_data["trade_routes"] = list(route_by_id.values())
+
+        cult_by_id = {c["id"]: c for c in base_data.get("cultural_layers", [])}
+        for cc in get_curated_cultural_layers():
+            cult_by_id.setdefault(cc["id"], cc)
+        base_data["cultural_layers"] = list(cult_by_id.values())
+
+        demo_existing = base_data.get("demographics", [])
+        demo_keys = {
+            (d.get("polity_slug", ""), d.get("name_en", ""), d.get("start_jdn", 0))
+            for d in demo_existing
+        }
+        for cd in get_curated_demographics():
+            key = (cd["polity_slug"], cd["name_en"], cd["start_jdn"])
+            if key not in demo_keys:
+                demo_existing.append(cd)
+                demo_keys.add(key)
+        base_data["demographics"] = demo_existing
+
         self._atlas_cache = base_data
         return base_data
 
@@ -435,7 +469,11 @@ class PlatformStore:
             },
         }
 
-    def get_geojson_bundle(self, initial_chunk: str = "epoch_6") -> dict[str, Any]:
+    def get_geojson_bundle(
+        self,
+        initial_chunk: str = "epoch_6",
+        include_analytical_layers: bool = True,
+    ) -> dict[str, Any]:
         """Return metadata, thematic layers, epochs index, and initial epoch territories."""
         data = self.get_atlas_data()
         polity_map = {p["slug"]: p for p in data["polities"]}
@@ -447,6 +485,20 @@ class PlatformStore:
         except FileNotFoundError:
             territories_fc = {"type": "FeatureCollection", "features": []}
             labels_fc = {"type": "FeatureCollection", "features": []}
+
+        if not include_analytical_layers:
+            empty_fc = {"type": "FeatureCollection", "features": []}
+            return {
+                "epochs_index": data.get("epochs_index", []),
+                "initial_chunk_id": initial_chunk,
+                "polities_meta": data["polities"],
+                "territories": territories_fc,
+                "territory_labels": labels_fc,
+                "military_events": empty_fc,
+                "trade_routes": empty_fc,
+                "cultural_layers": empty_fc,
+                "demographics_points": empty_fc,
+            }
 
         military_features = [
             {
@@ -516,8 +568,8 @@ class PlatformStore:
                         "type": "Feature",
                         "properties": {
                             "polity_slug": d["polity_slug"],
-                            "name_uz": polity.get("name_uz", d["polity_slug"]),
-                            "name_en": polity.get("name_en", d["polity_slug"]),
+                            "name_uz": d.get("name_uz") or polity.get("name_uz", d["polity_slug"]),
+                            "name_en": d.get("name_en") or polity.get("name_en", d["polity_slug"]),
                             "start_jdn": d["start_jdn"],
                             "end_jdn": d["end_jdn"],
                             "population_est": d["population_est"],

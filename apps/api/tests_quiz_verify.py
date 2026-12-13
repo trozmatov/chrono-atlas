@@ -631,7 +631,31 @@ def test_guest_demo_access_control() -> None:
     """Verify guest/demo users can read 1300-1750 Atlas chunks & rulers, but are blocked from locked epochs & Pro/write routes."""
     client = TestClient(app)
 
-    assert client.get("/api/atlas/bundle").status_code == 200
+    guest_bundle = client.get("/api/atlas/bundle")
+    assert guest_bundle.status_code == 200
+    gb = guest_bundle.json()
+    assert len(gb["military_events"]["features"]) == 0
+    assert len(gb["trade_routes"]["features"]) == 0
+    assert len(gb["cultural_layers"]["features"]) == 0
+    assert len(gb["demographics_points"]["features"]) == 0
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "admin@chronoatlas.org", "password": "ChronoAdmin2026!"},
+    )
+    assert login_res.status_code == 200
+    pro_headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+    pro_bundle = client.get("/api/atlas/bundle", headers=pro_headers)
+    assert pro_bundle.status_code == 200
+    pb = pro_bundle.json()
+    mil_feats = pb["military_events"]["features"]
+    assert len(mil_feats) >= 50
+    geom_types = {f["geometry"]["type"] for f in mil_feats}
+    assert "Point" in geom_types and "LineString" in geom_types
+    assert len(pb["trade_routes"]["features"]) >= 12
+    assert len(pb["demographics_points"]["features"]) >= 35
+    assert len(pb["cultural_layers"]["features"]) >= 12
+
     assert client.get("/api/atlas/epochs/epoch_6").status_code == 200
     assert client.get("/api/atlas/epochs/epoch_7").status_code == 200
     assert client.get("/api/atlas/epochs/epoch_0").status_code == 403

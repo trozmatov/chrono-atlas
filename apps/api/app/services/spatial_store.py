@@ -14,6 +14,7 @@ from shapely.ops import transform, unary_union
 
 from app.core.jdn import jdn_to_date
 from app.core.security import hash_password, verify_password
+from app.services.alliances_catalog import get_curated_alliances
 from app.services.analytical_layers_catalog import (
     get_curated_cultural_layers,
     get_curated_demographics,
@@ -497,6 +498,7 @@ class PlatformStore:
                 "trade_routes": empty_fc,
                 "cultural_layers": empty_fc,
                 "demographics_points": empty_fc,
+                "alliances": [],
             }
 
         military_features = [
@@ -603,6 +605,7 @@ class PlatformStore:
             "trade_routes": {"type": "FeatureCollection", "features": trade_features},
             "cultural_layers": {"type": "FeatureCollection", "features": cultural_features},
             "demographics_points": {"type": "FeatureCollection", "features": demographic_features},
+            "alliances": get_curated_alliances(),
         }
 
     def get_polity_inspector(self, slug: str, jdn: int) -> dict[str, Any] | None:

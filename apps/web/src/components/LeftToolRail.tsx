@@ -6,6 +6,7 @@ import {
   Bookmark,
   Crown,
   Gamepad2,
+  Handshake,
   Layers,
   Lock,
   LogIn,
@@ -29,8 +30,10 @@ interface LeftToolRailProps {
   activeLayerCount: number;
   layersOpen: boolean;
   battlesOpen: boolean;
+  alliancesOpen: boolean;
   onToggleLayers: () => void;
   onToggleBattles: () => void;
+  onToggleAlliances: () => void;
   onOpenWorkspace: () => void;
   onOpenAdmin: () => void;
   onToggleTheme: () => void;
@@ -67,8 +70,10 @@ export function LeftToolRail({
   activeLayerCount,
   layersOpen,
   battlesOpen,
+  alliancesOpen,
   onToggleLayers,
   onToggleBattles,
+  onToggleAlliances,
   onOpenWorkspace,
   onOpenAdmin,
   onToggleTheme,
@@ -121,6 +126,26 @@ export function LeftToolRail({
             }`}
           >
             <Swords className="w-[18px] h-[18px]" />
+            {isGuest && (
+              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-100 dark:bg-amber-950 border border-amber-400 flex items-center justify-center">
+                <Lock className="w-2.5 h-2.5 text-amber-600 dark:text-amber-400" />
+              </span>
+            )}
+          </button>
+        </RailTooltip>
+
+        <RailTooltip label={isUz ? "Ittifoqlar va birlashmalar" : "Alliances & Blocs"}>
+          <button
+            type="button"
+            onClick={onToggleAlliances}
+            aria-label={isUz ? "Ittifoqlar va birlashmalar" : "Alliances & Blocs"}
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition ${
+              alliancesOpen && !isGuest
+                ? "bg-sky-600 text-white shadow-sm ring-2 ring-sky-500/30"
+                : "bg-slate-100 dark:bg-slate-800/80 text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/40"
+            }`}
+          >
+            <Handshake className="w-[18px] h-[18px]" />
             {isGuest && (
               <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-100 dark:bg-amber-950 border border-amber-400 flex items-center justify-center">
                 <Lock className="w-2.5 h-2.5 text-amber-600 dark:text-amber-400" />
@@ -255,8 +280,10 @@ export function MobileBottomNav({
   activeLayerCount,
   layersOpen,
   battlesOpen,
+  alliancesOpen,
   onToggleLayers,
   onToggleBattles,
+  onToggleAlliances,
   onOpenWorkspace,
   onOpenAdmin,
   onToggleTheme,
@@ -387,6 +414,25 @@ export function MobileBottomNav({
 
         {menuOpen && (
           <div className="absolute bottom-full right-0 mb-2 w-56 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-300/90 dark:border-slate-700 shadow-2xl p-2 space-y-1 z-50">
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onToggleAlliances();
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold ${
+                alliancesOpen && !isGuest
+                  ? "bg-sky-600/15 text-sky-700 dark:text-sky-300"
+                  : "hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <Handshake className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                <span>{isUz ? "Ittifoqlar" : "Alliances"}</span>
+              </span>
+              {isGuest && <Lock className="w-3 h-3 text-amber-500" />}
+            </button>
+
             <button
               type="button"
               onClick={() => {

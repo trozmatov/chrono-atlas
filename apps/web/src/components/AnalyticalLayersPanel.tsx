@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Compass,
   Globe2,
+  Handshake,
   Info,
   Landmark,
   Layers,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 import type { AtlasBundle } from "@/lib/api";
 import { t } from "@/lib/i18n";
-import type { Language } from "@/lib/jdn";
+import { jdnToDate, type Language } from "@/lib/jdn";
 import type { CultureFilter, LayerId } from "@/store/useAtlasStore";
 
 interface AnalyticalLayersPanelProps {
@@ -32,6 +33,7 @@ interface AnalyticalLayersPanelProps {
   onSetActiveLayers: (layers: LayerId[]) => void;
   onSetCultureFilter: (filter: CultureFilter) => void;
   onOpenBattles: () => void;
+  onOpenAlliances: () => void;
   onLockedClick: () => void;
 }
 
@@ -42,7 +44,8 @@ interface LayerDef {
     | "layerMilitary"
     | "layerTrade"
     | "layerDemographics"
-    | "layerCulture";
+    | "layerCulture"
+    | "layerAlliances";
   dot: string;
   switchBg: string;
   activeCardCls: string;
@@ -117,6 +120,19 @@ const LAYER_DEFS: LayerDef[] = [
       "bg-purple-100/80 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300",
     Icon: Globe2,
   },
+  {
+    id: "alliances",
+    labelKey: "layerAlliances",
+    dot: "#0284c7",
+    switchBg: "bg-sky-600",
+    activeCardCls:
+      "bg-sky-50/90 dark:bg-sky-950/35 border-sky-200 dark:border-sky-800/70",
+    iconBgCls:
+      "bg-sky-100 dark:bg-sky-900/50 text-sky-600 dark:text-sky-400",
+    badgeCls:
+      "bg-sky-100/80 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300",
+    Icon: Handshake,
+  },
 ];
 
 interface PresetDef {
@@ -173,6 +189,7 @@ export function AnalyticalLayersPanel({
   onSetActiveLayers,
   onSetCultureFilter,
   onOpenBattles,
+  onOpenAlliances,
   onLockedClick,
 }: AnalyticalLayersPanelProps) {
   const [legendOpen, setLegendOpen] = useState(true);
@@ -226,6 +243,14 @@ export function AnalyticalLayersPanel({
         ? languageCount
         : cultActive.length;
 
+    const currentYear = jdnToDate(jdn).year;
+    const allAlliances = bundle?.alliances || [];
+    const alliances = allAlliances.filter(
+      (a) =>
+        a.founded_year <= currentYear &&
+        currentYear <= (a.dissolved_year ?? 2026)
+    ).length;
+
     return {
       polities,
       military,
@@ -235,6 +260,8 @@ export function AnalyticalLayersPanel({
       culture,
       religionCount,
       languageCount,
+      alliances,
+      totalAlliances: allAlliances.length,
     };
   }, [bundle, jdn, cultureFilter]);
 
@@ -481,6 +508,25 @@ export function AnalyticalLayersPanel({
                       </div>
                     </div>
                   )}
+
+                  {/* Nested contextual control under Alliances */}
+                  {def.id === "alliances" && !locked && (
+                    <div className="px-2.5 pb-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={onOpenAlliances}
+                        className="w-full flex items-center justify-between gap-1.5 py-1 px-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 hover:bg-sky-600 hover:text-white dark:hover:bg-sky-600 border border-sky-200 dark:border-sky-900/60 text-[11px] font-bold text-sky-700 dark:text-sky-300 transition"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <Handshake className="w-3 h-3" />
+                          {lang === "uz"
+                            ? `Barcha ittifoqlar (${counts.totalAlliances})`
+                            : `All Alliances (${counts.totalAlliances})`}
+                        </span>
+                        <span>→</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -594,6 +640,22 @@ export function AnalyticalLayersPanel({
                           <span className="w-5 border-t-2 border-dashed border-purple-600 dark:border-purple-400 inline-block shrink-0" />
                           <span>
                             {lang === "uz" ? "Til oilasi chegarasi" : "Language zone"}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                    {effectiveActive.includes("alliances") && (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 h-2 rounded-sm bg-sky-600/50 border border-sky-600 inline-block shrink-0" />
+                          <span>
+                            {lang === "uz" ? "Ittifoq a'zosi" : "Alliance member"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 border-t-2 border-dashed border-red-500 inline-block shrink-0" />
+                          <span>
+                            {lang === "uz" ? "Kuzatuvchi / Chiqqan" : "Observer / Exited"}
                           </span>
                         </div>
                       </>

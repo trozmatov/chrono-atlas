@@ -51,6 +51,41 @@ export interface EpochChunkPayload {
   territory_labels: GeoJSON.FeatureCollection;
 }
 
+export interface AllianceMember {
+  iso: string;
+  joined: number;
+  left: number | null;
+  role: "founder" | "member" | "observer";
+}
+
+export interface AllianceMilestone {
+  year: number;
+  label_uz: string;
+  label_en: string;
+}
+
+export interface AllianceDef {
+  id: string;
+  category: "military" | "political_economic" | "regional" | "historical";
+  name_uz: string;
+  name_en: string;
+  short_uz: string;
+  short_en: string;
+  description_uz: string;
+  description_en: string;
+  hq_uz: string;
+  hq_en: string;
+  color_hex: string;
+  founded_year: number;
+  dissolved_year: number | null;
+  founded_jdn: number;
+  dissolved_jdn: number;
+  focus_center: [number, number];
+  focus_zoom: number;
+  milestones: AllianceMilestone[];
+  members: AllianceMember[];
+}
+
 export interface AtlasBundle {
   epochs_index?: EpochIndexEntry[];
   initial_chunk_id?: string;
@@ -61,6 +96,7 @@ export interface AtlasBundle {
   trade_routes: GeoJSON.FeatureCollection;
   cultural_layers: GeoJSON.FeatureCollection;
   demographics_points: GeoJSON.FeatureCollection;
+  alliances?: AllianceDef[];
 }
 
 export async function apiFetch<T>(

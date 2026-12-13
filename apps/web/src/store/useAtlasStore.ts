@@ -5,7 +5,13 @@ import { dateToJdn, type DatePrecision, type Language } from "@/lib/jdn";
 export type CompareMode = "none" | "split" | "swipe" | "diff";
 export type ProjectionMode = "globe" | "mercator";
 export type ThemeMode = "light" | "dark";
-export type LayerId = "polities" | "military" | "trade" | "demographics" | "culture";
+export type LayerId =
+  | "polities"
+  | "military"
+  | "trade"
+  | "demographics"
+  | "culture"
+  | "alliances";
 export type CultureFilter = "all" | "religion" | "language";
 
 export interface CameraState {
@@ -28,6 +34,7 @@ interface AtlasState {
   activeLayers: LayerId[];
   cultureFilter: CultureFilter;
   selectedPolitySlug: string | null;
+  selectedAllianceId: string | null;
   camera: CameraState;
   pinNoteMode: boolean;
   pendingNoteCoords: { lng: number; lat: number } | null;
@@ -49,6 +56,7 @@ interface AtlasState {
   setActiveLayers: (layers: LayerId[]) => void;
   setCultureFilter: (filter: CultureFilter) => void;
   setSelectedPolitySlug: (slug: string | null) => void;
+  setSelectedAllianceId: (id: string | null) => void;
   setCamera: (cam: CameraState) => void;
   setPinNoteMode: (active: boolean) => void;
   setPendingNoteCoords: (coords: { lng: number; lat: number } | null) => void;
@@ -72,6 +80,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   activeLayers: ["polities", "military", "trade"],
   cultureFilter: "all",
   selectedPolitySlug: null,
+  selectedAllianceId: null,
   camera: { lng: 62.5, lat: 38.5, zoom: 3.3 },
   pinNoteMode: false,
   pendingNoteCoords: null,
@@ -122,6 +131,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   setActiveLayers: (activeLayers) => set({ activeLayers }),
   setCultureFilter: (cultureFilter) => set({ cultureFilter }),
   setSelectedPolitySlug: (selectedPolitySlug) => set({ selectedPolitySlug }),
+  setSelectedAllianceId: (selectedAllianceId) => set({ selectedAllianceId }),
   setCamera: (camera) => set({ camera }),
   setPinNoteMode: (pinNoteMode) => set({ pinNoteMode }),
   setPendingNoteCoords: (pendingNoteCoords) =>

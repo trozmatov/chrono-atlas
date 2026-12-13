@@ -638,6 +638,7 @@ def test_guest_demo_access_control() -> None:
     assert len(gb["trade_routes"]["features"]) == 0
     assert len(gb["cultural_layers"]["features"]) == 0
     assert len(gb["demographics_points"]["features"]) == 0
+    assert gb["alliances"] == []
 
     login_res = client.post(
         "/api/auth/login",
@@ -675,6 +676,22 @@ def test_guest_demo_access_control() -> None:
             else [geom["coordinates"][0]]
         )
         assert max(len(r) for r in rings) >= 6
+
+    alliances = pb["alliances"]
+    assert len(alliances) >= 25
+    by_id = {a["id"]: a for a in alliances}
+    for req_id in ("eu", "nato", "warsaw-pact", "triple-entente", "ots", "sco", "brics"):
+        assert req_id in by_id
+        assert len(by_id[req_id]["milestones"]) >= 3
+        assert len(by_id[req_id]["members"]) >= 4
+    world_geo_path = Path(__file__).resolve().parents[1] / "web" / "public" / "quiz" / "world.geojson"
+    world_isos = {
+        f["properties"]["id"]
+        for f in json.loads(world_geo_path.read_text(encoding="utf-8"))["features"]
+    }
+    for al in alliances:
+        for mem in al["members"]:
+            assert mem["iso"] in world_isos, f"Unknown ISO {mem['iso']} in {al['id']}"
 
     assert client.get("/api/atlas/epochs/epoch_6").status_code == 200
     assert client.get("/api/atlas/epochs/epoch_7").status_code == 200

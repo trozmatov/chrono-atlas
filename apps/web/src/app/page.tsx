@@ -16,6 +16,8 @@ import {
   SplitSquareHorizontal,
 } from "lucide-react";
 import { AdminCuratorModal } from "@/components/AdminCuratorModal";
+import { AllianceMilestoneBar } from "@/components/AllianceMilestoneBar";
+import { AlliancesDrawer } from "@/components/AlliancesDrawer";
 import { AnalyticalLayersPanel } from "@/components/AnalyticalLayersPanel";
 import {
   BattlesDirectoryDrawer,
@@ -30,7 +32,7 @@ import { LeftToolRail, MobileBottomNav } from "@/components/LeftToolRail";
 import { LoginModal } from "@/components/LoginModal";
 import { TimelineScrubber } from "@/components/TimelineScrubber";
 import { WorkspaceModal, type SavedNote } from "@/components/WorkspaceModal";
-import { apiFetch, type AtlasBundle, type AuthUser } from "@/lib/api";
+import { apiFetch, type AllianceDef, type AtlasBundle, type AuthUser } from "@/lib/api";
 import { DEMO_GLOBE_YEAR, isYearAllowedInDemo } from "@/lib/demoConfig";
 import { t } from "@/lib/i18n";
 import { dateToJdn, jdnToDate } from "@/lib/jdn";
@@ -55,6 +57,7 @@ export default function ChronoAtlasApp() {
     activeLayers,
     cultureFilter,
     selectedPolitySlug,
+    selectedAllianceId,
     camera,
     pinNoteMode,
     adminDrawMode,
@@ -71,6 +74,7 @@ export default function ChronoAtlasApp() {
     setActiveLayers,
     setCultureFilter,
     setSelectedPolitySlug,
+    setSelectedAllianceId,
     setCamera,
     setPendingNoteCoords,
     setAdminDrawMode,
@@ -89,6 +93,7 @@ export default function ChronoAtlasApp() {
   const [adminOpen, setAdminOpen] = useState(false);
   const [layersDockOpen, setLayersDockOpen] = useState(false);
   const [battlesOpen, setBattlesOpen] = useState(false);
+  const [alliancesOpen, setAlliancesOpen] = useState(false);
   const [compareMenuOpen, setCompareMenuOpen] = useState(false);
   const compareMenuRef = useRef<HTMLDivElement | null>(null);
   const [focusedMilitaryEvent, setFocusedMilitaryEvent] =
@@ -256,6 +261,34 @@ export default function ChronoAtlasApp() {
       setBattlesOpen(false);
     }
   };
+
+  const handleSelectAlliance = (alliance: AllianceDef) => {
+    if (!activeLayers.includes("alliances")) {
+      setActiveLayers([...activeLayers, "alliances"]);
+    }
+    if (compareMode !== "none") {
+      setCompareMode("none");
+    }
+    setSelectedAllianceId(alliance.id);
+    const curYear = jdnToDate(primaryJdn).year;
+    const endYear = alliance.dissolved_year ?? 2026;
+    if (curYear < alliance.founded_year || curYear > endYear) {
+      const targetYear =
+        alliance.milestones[0]?.year ?? alliance.founded_year;
+      setPrimaryJdn(dateToJdn(targetYear, 6, 15));
+    }
+    setCamera({
+      lng: alliance.focus_center[0],
+      lat: alliance.focus_center[1],
+      zoom: alliance.focus_zoom,
+    });
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setAlliancesOpen(false);
+    }
+  };
+
+  const selectedAlliance =
+    (bundle?.alliances || []).find((a) => a.id === selectedAllianceId) || null;
 
   if (!authChecked) {
     return (
@@ -504,8 +537,10 @@ export default function ChronoAtlasApp() {
           }
           layersOpen={layersDockOpen}
           battlesOpen={battlesOpen}
+          alliancesOpen={alliancesOpen}
           onToggleLayers={() => {
             setBattlesOpen(false);
+            setAlliancesOpen(false);
             setLayersDockOpen((o) => !o);
           }}
           onToggleBattles={() => {
@@ -514,7 +549,17 @@ export default function ChronoAtlasApp() {
               return;
             }
             setLayersDockOpen(false);
+            setAlliancesOpen(false);
             setBattlesOpen((o) => !o);
+          }}
+          onToggleAlliances={() => {
+            if (isGuest) {
+              router.push("/pro?feature=layers");
+              return;
+            }
+            setLayersDockOpen(false);
+            setBattlesOpen(false);
+            setAlliancesOpen((o) => !o);
           }}
           onOpenWorkspace={() => {
             if (isGuest) {
@@ -595,6 +640,10 @@ export default function ChronoAtlasApp() {
               onOpenBattles={() => {
                 setLayersDockOpen(false);
                 setBattlesOpen(true);
+              }}
+              onOpenAlliances={() => {
+                setLayersDockOpen(false);
+                setAlliancesOpen(true);
               }}
               onLockedClick={() => router.push("/pro?feature=layers")}
             />
@@ -737,6 +786,37 @@ export default function ChronoAtlasApp() {
           />
         )}
 
+        {/* Floating Left-Side Alliances & Blocs Directory Drawer */}
+        {!isGuest && (
+          <AlliancesDrawer
+            open={alliancesOpen}
+            onClose={() => setAlliancesOpen(false)}
+            alliances={bundle?.alliances || []}
+            selectedAllianceId={selectedAllianceId}
+            lang={lang}
+            jdn={primaryJdn}
+            onSelectAlliance={handleSelectAlliance}
+            onShowAllActive={() => {
+              if (!activeLayers.includes("alliances")) {
+                setActiveLayers([...activeLayers, "alliances"]);
+              }
+              setSelectedAllianceId(null);
+            }}
+          />
+        )}
+
+        {/* Floating Top-Center Alliance Expansion Waves Bar */}
+        {!isGuest && compareMode === "none" && (
+          <AllianceMilestoneBar
+            alliance={selectedAlliance}
+            visible={activeLayers.includes("alliances") && Boolean(selectedAlliance)}
+            jdn={primaryJdn}
+            lang={lang}
+            onSelectYear={setPrimaryJdn}
+            onClear={() => setSelectedAllianceId(null)}
+          />
+        )}
+
         {/* Floating Right-Side Pop-up Inspector Card (opens on polity click or Diff mode) */}
         <InspectorDrawer
           politiesMeta={bundle?.polities_meta || []}
@@ -762,8 +842,10 @@ export default function ChronoAtlasApp() {
         }
         layersOpen={layersDockOpen}
         battlesOpen={battlesOpen}
+        alliancesOpen={alliancesOpen}
         onToggleLayers={() => {
           setBattlesOpen(false);
+          setAlliancesOpen(false);
           setLayersDockOpen((o) => !o);
         }}
         onToggleBattles={() => {
@@ -772,7 +854,17 @@ export default function ChronoAtlasApp() {
             return;
           }
           setLayersDockOpen(false);
+          setAlliancesOpen(false);
           setBattlesOpen((o) => !o);
+        }}
+        onToggleAlliances={() => {
+          if (isGuest) {
+            router.push("/pro?feature=layers");
+            return;
+          }
+          setLayersDockOpen(false);
+          setBattlesOpen(false);
+          setAlliancesOpen((o) => !o);
         }}
         onOpenWorkspace={() => {
           if (isGuest) {

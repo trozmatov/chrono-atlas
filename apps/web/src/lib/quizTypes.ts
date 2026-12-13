@@ -170,3 +170,118 @@ export const OPTION_STYLE: Record<
     hex: "#16a34a",
   },
 };
+
+export type AssignmentAnswerMode = "markers" | "map_click";
+
+export interface QuizAssignmentSummary {
+  id: string;
+  code: string;
+  creator_user_id: string;
+  title: string;
+  region_id: string;
+  region_name_uz: string;
+  subregion_id: string;
+  subregion_name_uz: string;
+  geojson_url: string;
+  bbox: [number, number, number, number];
+  answer_mode: AssignmentAnswerMode;
+  question_count: number;
+  effective_question_count?: number;
+  time_limit: number;
+  max_attempts: number;
+  deadline_at: string | null;
+  is_closed: boolean;
+  is_expired: boolean;
+  created_at: string;
+  attempt_count: number;
+  completed_count: number;
+  avg_accuracy: number;
+}
+
+export interface QuizAssignmentAttemptRow {
+  rank: number;
+  attempt_id: string;
+  student_name: string;
+  student_class: string;
+  score: number;
+  correct_count: number;
+  total_questions: number;
+  accuracy: number;
+  best_streak: number;
+  status: "in_progress" | "completed";
+  started_at: string;
+  completed_at: string | null;
+}
+
+export interface PublicAssignmentInfo {
+  code: string;
+  title: string;
+  region_id: string;
+  region_name_uz: string;
+  subregion_id: string;
+  subregion_name_uz: string;
+  geojson_url: string;
+  bbox: [number, number, number, number];
+  answer_mode: AssignmentAnswerMode;
+  question_count: number;
+  time_limit: number;
+  max_attempts: number;
+  deadline_at: string | null;
+  is_closed: boolean;
+  is_expired: boolean;
+  completed_count: number;
+}
+
+export interface AssignmentQuestionPayload {
+  index: number;
+  name_uz: string;
+  capital_uz: string;
+  hint_uz: string;
+  bbox?: [number, number, number, number];
+  markers?: QuizMarker[];
+  options?: QuizOptionLetter[];
+}
+
+export interface AssignmentAnswerFeedback {
+  is_correct: boolean;
+  gained: number;
+  correct_item_id: string;
+  correct_name_uz: string;
+  capital_uz: string;
+  correct_letter?: QuizOptionLetter | null;
+  picked_item_id?: string | null;
+}
+
+export interface AssignmentAttemptState {
+  attempt_id: string;
+  status: "in_progress" | "completed";
+  student_name: string;
+  student_class: string;
+  current_index: number;
+  total_questions: number;
+  score: number;
+  correct_count: number;
+  accuracy: number;
+  streak: number;
+  best_streak: number;
+  remaining_seconds?: number;
+  assignment: {
+    code: string;
+    title: string;
+    region_id: string;
+    region_name_uz: string;
+    subregion_id: string;
+    subregion_name_uz: string;
+    geojson_url: string;
+    bbox: [number, number, number, number];
+    answer_mode: AssignmentAnswerMode;
+    time_limit: number;
+    max_attempts: number;
+    deadline_at: string | null;
+  };
+  question?: AssignmentQuestionPayload;
+  rank?: number;
+  total_completed?: number;
+  leaderboard?: QuizAssignmentAttemptRow[];
+  feedback?: AssignmentAnswerFeedback;
+}

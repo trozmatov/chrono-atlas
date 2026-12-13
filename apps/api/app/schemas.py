@@ -97,3 +97,30 @@ class QuizHttpAnswerRequest(BaseModel):
 class QuizHttpReactionRequest(BaseModel):
     session_token: str = Field(min_length=1, max_length=120)
     emoji: str = Field(min_length=1, max_length=16)
+
+
+class QuizAssignmentCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=140)
+    region_id: str = Field(min_length=1, max_length=64)
+    subregion_id: str = Field(default="all", max_length=64)
+    answer_mode: Literal["markers", "map_click"] = "markers"
+    question_count: int = Field(default=10, ge=0, le=250)
+    time_limit: int = Field(default=20, ge=0, le=120)
+    max_attempts: int = Field(default=1, ge=0, le=10)
+    deadline_at: Optional[str] = None
+
+
+class QuizAssignmentPatchRequest(BaseModel):
+    is_closed: bool
+
+
+class QuizAssignmentStartRequest(BaseModel):
+    student_name: str = Field(min_length=1, max_length=60)
+    student_class: Optional[str] = Field(default="", max_length=30)
+    resume_attempt_id: Optional[str] = None
+
+
+class QuizAssignmentAnswerRequest(BaseModel):
+    choice: Optional[str] = None
+    picked_item_id: Optional[str] = None
+    timed_out: bool = False

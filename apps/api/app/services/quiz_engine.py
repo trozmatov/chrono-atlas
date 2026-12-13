@@ -33,22 +33,51 @@ def _ang_dist(a: dict[str, Any], b: dict[str, Any]) -> float:
 
 
 def build_question_markers(
-    target: dict[str, Any], pool: list[dict[str, Any]]
+    target: dict[str, Any],
+    pool: list[dict[str, Any]],
+    recent_distractor_ids: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Select 3 non-overlapping distractors maximizing spatial separation on smartboard."""
+    """Select 3 varied, well-separated distractors without repeating the same corner items."""
     candidates = [x for x in pool if x["id"] != target["id"]]
     chosen: list[dict[str, Any]] = [target]
 
-    # Greedy max-min distance selection so 4 markers never pile on top of each other
+    if candidates:
+        lngs = [float(x["lng"]) for x in pool]
+        lats = [float(x["lat"]) for x in pool]
+        span = max(max(lngs) - min(lngs), max(lats) - min(lats), 1.0)
+        min_sep = span * 0.14
+    else:
+        min_sep = 0.0
+
+    recent = recent_distractor_ids or set()
     remaining = list(candidates)
     random.shuffle(remaining)
+
     while len(chosen) < 4 and remaining:
-        best_item = max(
-            remaining,
-            key=lambda cand: min(_ang_dist(cand, c) for c in chosen),
-        )
-        chosen.append(best_item)
-        remaining.remove(best_item)
+        well_separated = [
+            cand
+            for cand in remaining
+            if min(_ang_dist(cand, c) for c in chosen) >= min_sep
+        ]
+        if not well_separated:
+            well_separated = [
+                cand
+                for cand in remaining
+                if min(_ang_dist(cand, c) for c in chosen) >= min_sep * 0.6
+            ]
+        if not well_separated:
+            ranked = sorted(
+                remaining,
+                key=lambda cand: min(_ang_dist(cand, c) for c in chosen),
+                reverse=True,
+            )
+            well_separated = ranked[: min(4, len(ranked))]
+
+        fresh = [cand for cand in well_separated if cand["id"] not in recent]
+        candidate_slice = fresh if fresh else well_separated
+        picked = random.choice(candidate_slice)
+        chosen.append(picked)
+        remaining.remove(picked)
 
     letters_shuffled = list(LETTERS[: len(chosen)])
     random.shuffle(letters_shuffled)
@@ -70,6 +99,68 @@ def build_question_markers(
 
     markers.sort(key=lambda m: m["letter"])
     return markers, correct_letter
+
+
+def _build_question_set(
+    catalog: dict[str, Any],
+    region_id: str,
+    subregion_id: str,
+    question_count: int,
+) -> tuple[dict[str, Any], dict[str, Any], list[QuizQuestion]]:
+    region = next((r for r in catalog["regions"] if r["id"] == region_id), None)
+    if not region:
+        raise ValueError(f"Hudud topilmadi: {region_id}")
+
+    subregion = next(
+        (s for s in region.get("subregions", []) if s["id"] == subregion_id),
+        region.get("subregions", [{"id": "all", "name_uz": "Barchasi", "bbox": region["bbox"]}])[0],
+    )
+
+    all_items = catalog["items"]
+    if region_id == "world":
+        pool = [it for it in all_items if it["region"] not in ("uzbekistan", "historical")]
+    elif subregion_id == "all":
+        pool = [it for it in all_items if it["region"] == region_id]
+    else:
+        pool = [
+            it
+            for it in all_items
+            if it["region"] == region_id and it["subregion"] == subregion_id
+        ]
+
+    if not pool:
+        raise ValueError("Tanlangan hududda savollar topilmadi.")
+
+    distractor_pool = (
+        [it for it in all_items if it["region"] not in ("uzbekistan", "historical")]
+        if region_id == "world"
+        else [it for it in all_items if it["region"] == region_id]
+    )
+
+    shuffled = list(pool)
+    random.shuffle(shuffled)
+    if question_count > 0:
+        shuffled = shuffled[: min(question_count, len(shuffled))]
+
+    questions: list[QuizQuestion] = []
+    recent_distractors: set[str] = set()
+    for idx, item in enumerate(shuffled):
+        markers, correct_letter = build_question_markers(
+            item, distractor_pool, recent_distractors
+        )
+        # Rotate sliding window so distractors keep changing across consecutive questions
+        prev_distractors = {m["item_id"] for m in markers if m["item_id"] != item["id"]}
+        recent_distractors = prev_distractors
+        questions.append(
+            QuizQuestion(
+                index=idx,
+                item=item,
+                markers=markers,
+                correct_letter=correct_letter,
+            )
+        )
+
+    return region, subregion, questions
 
 
 @dataclass
@@ -624,54 +715,9 @@ class QuizRoomManager:
     ) -> QuizRoom:
         self._prune_old_rooms()
         catalog = self.get_catalog()
-        region = next((r for r in catalog["regions"] if r["id"] == region_id), None)
-        if not region:
-            raise ValueError(f"Hudud topilmadi: {region_id}")
-
-        subregion = next(
-            (s for s in region.get("subregions", []) if s["id"] == subregion_id),
-            region.get("subregions", [{"id": "all", "name_uz": "Barchasi", "bbox": region["bbox"]}])[0],
+        region, subregion, questions = _build_question_set(
+            catalog, region_id, subregion_id, question_count
         )
-
-        # Build pool of items for this region + subregion
-        all_items = catalog["items"]
-        if region_id == "world":
-            pool = [it for it in all_items if it["region"] not in ("uzbekistan", "historical")]
-        elif subregion_id == "all":
-            pool = [it for it in all_items if it["region"] == region_id]
-        else:
-            pool = [
-                it
-                for it in all_items
-                if it["region"] == region_id and it["subregion"] == subregion_id
-            ]
-
-        if not pool:
-            raise ValueError("Tanlangan hududda savollar topilmadi.")
-
-        # Marker distractors pool uses the entire region so small sub-regions (e.g. Fergana with 3 regions) still have 4 markers
-        distractor_pool = (
-            [it for it in all_items if it["region"] not in ("uzbekistan", "historical")]
-            if region_id == "world"
-            else [it for it in all_items if it["region"] == region_id]
-        )
-
-        shuffled = list(pool)
-        random.shuffle(shuffled)
-        if question_count > 0:
-            shuffled = shuffled[: min(question_count, len(shuffled))]
-
-        questions: list[QuizQuestion] = []
-        for idx, item in enumerate(shuffled):
-            markers, correct_letter = build_question_markers(item, distractor_pool)
-            questions.append(
-                QuizQuestion(
-                    index=idx,
-                    item=item,
-                    markers=markers,
-                    correct_letter=correct_letter,
-                )
-            )
 
         pin = "".join(str(random.randint(0, 9)) for _ in range(6))
         while pin in self.rooms or pin.startswith("0"):
@@ -694,3 +740,23 @@ class QuizRoomManager:
 
 
 quiz_manager = QuizRoomManager()
+
+
+def build_assignment_questions(
+    region_id: str, subregion_id: str = "all", question_count: int = 10
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    """Generate freshly shuffled questions & randomized distractors per student attempt."""
+    catalog = quiz_manager.get_catalog()
+    region, subregion, questions = _build_question_set(
+        catalog, region_id, subregion_id, question_count
+    )
+    serialized = [
+        {
+            "index": q.index,
+            "item": q.item,
+            "markers": q.markers,
+            "correct_letter": q.correct_letter,
+        }
+        for q in questions
+    ]
+    return region, subregion, serialized

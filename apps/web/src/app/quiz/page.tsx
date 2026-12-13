@@ -4,22 +4,27 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  ClipboardList,
   Clock,
   Compass,
   Gamepad2,
   Globe2,
   History,
   MapPin,
+  MousePointerClick,
   Swords,
   Trophy,
   Users,
   X,
 } from "lucide-react";
 import { LoginGate } from "@/components/LoginGate";
+import { AssignmentsManager } from "@/components/quiz/AssignmentsManager";
 import { DuelArena } from "@/components/quiz/DuelArena";
 import { KahootHost } from "@/components/quiz/KahootHost";
 import { apiFetch, type AuthUser } from "@/lib/api";
 import type {
+  AssignmentAnswerMode,
+  QuizAssignmentSummary,
   QuizCatalog,
   QuizItemMeta,
   QuizRecordEntry,
@@ -57,15 +62,26 @@ export default function QuizLobbyPage() {
   const [catalog, setCatalog] = useState<QuizCatalog | null>(null);
   const [records, setRecords] = useState<Record<string, QuizRecordEntry>>({});
   const [geojsonCache, setGeojsonCache] = useState<Record<string, GeoJSON.FeatureCollection>>({});
+  const [mainTab, setMainTab] = useState<"regions" | "assignments">("regions");
+  const [assignments, setAssignments] = useState<QuizAssignmentSummary[]>([]);
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string | null>(null);
 
   // Setup Modal State
   const [selectedRegion, setSelectedRegion] = useState<QuizRegionDef | null>(null);
-  const [mode, setMode] = useState<"duel" | "kahoot">("duel");
+  const [mode, setMode] = useState<"duel" | "kahoot" | "assignment">("duel");
   const [subregionId, setSubregionId] = useState<string>("all");
   const [questionCount, setQuestionCount] = useState<number>(10); // 0 = all
   const [player1Name, setPlayer1Name] = useState("1-O'yinchi");
   const [player2Name, setPlayer2Name] = useState("2-O'yinchi");
   const [kahootTimer, setKahootTimer] = useState<number>(20);
+  // Assignment creation fields
+  const [assignTitle, setAssignTitle] = useState("");
+  const [assignAnswerMode, setAssignAnswerMode] = useState<AssignmentAnswerMode>("markers");
+  const [assignTimer, setAssignTimer] = useState<number>(20);
+  const [assignMaxAttempts, setAssignMaxAttempts] = useState<number>(1);
+  const [assignDeadlineHours, setAssignDeadlineHours] = useState<number>(0); // 0 = none, -1 = custom
+  const [assignCustomDeadline, setAssignCustomDeadline] = useState<string>("");
+
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -100,6 +116,19 @@ export default function QuizLobbyPage() {
       .finally(() => setAuthChecked(true));
   }, [setAuth]);
 
+  const refreshAssignments = async (authToken = token) => {
+    if (!authToken) return;
+    try {
+      const res = await apiFetch<{ assignments: QuizAssignmentSummary[] }>(
+        "/quiz/assignments",
+        authToken
+      );
+      setAssignments(res.assignments || []);
+    } catch {
+      // ignore load error
+    }
+  };
+
   useEffect(() => {
     if (!token) return;
     fetch("/quiz/catalog.json")
@@ -110,6 +139,9 @@ export default function QuizLobbyPage() {
     apiFetch<{ records: Record<string, QuizRecordEntry> }>("/quiz/records", token)
       .then((res) => setRecords(res.records || {}))
       .catch(() => {});
+
+    void refreshAssignments(token);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
   const loadGeoJson = async (url: string): Promise<GeoJSON.FeatureCollection> => {
@@ -125,6 +157,7 @@ export default function QuizLobbyPage() {
     const defaultSub = reg.subregions[0]?.id || "all";
     setSubregionId(defaultSub);
     setQuestionCount(reg.id === "uzbekistan" ? 10 : reg.question_presets[0] || 10);
+    setAssignTitle(`${reg.name_uz} — Topshiriq`);
     setStartError(null);
   };
 
@@ -211,6 +244,47 @@ export default function QuizLobbyPage() {
       setSelectedRegion(null);
     } catch (err: unknown) {
       setStartError(err instanceof Error ? err.message : "Xona ochib bo'lmadi");
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const createAssignment = async (reg: QuizRegionDef, subId: string, qCount: number) => {
+    if (!token) return;
+    setStarting(true);
+    setStartError(null);
+    try {
+      let deadlineAt: string | null = null;
+      if (assignDeadlineHours > 0) {
+        deadlineAt = new Date(Date.now() + assignDeadlineHours * 3600 * 1000).toISOString();
+      } else if (assignDeadlineHours === -1 && assignCustomDeadline) {
+        deadlineAt = new Date(assignCustomDeadline).toISOString();
+      }
+
+      const res = await apiFetch<{ assignment: QuizAssignmentSummary }>(
+        "/quiz/assignments",
+        token,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title: assignTitle.trim() || `${reg.name_uz} — Topshiriq`,
+            region_id: reg.id,
+            subregion_id: subId,
+            answer_mode: assignAnswerMode,
+            question_count: qCount,
+            time_limit: assignTimer,
+            max_attempts: assignMaxAttempts,
+            deadline_at: deadlineAt,
+          }),
+        }
+      );
+
+      await refreshAssignments(token);
+      setSelectedAssignmentId(res.assignment.id);
+      setMainTab("assignments");
+      setSelectedRegion(null);
+    } catch (err: unknown) {
+      setStartError(err instanceof Error ? err.message : "Topshiriq yaratib bo'lmadi");
     } finally {
       setStarting(false);
     }
@@ -306,84 +380,131 @@ export default function QuizLobbyPage() {
           </div>
         </div>
 
-        <Link
-          href="/play"
-          target="_blank"
-          className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-emerald-300"
-        >
-          O&apos;quvchi kirish sahifasi (/play) ↗
-        </Link>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center bg-slate-950 border border-slate-800 rounded-xl p-1">
+            <button
+              type="button"
+              onClick={() => setMainTab("regions")}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                mainTab === "regions"
+                  ? "bg-indigo-600 text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Yangi o&apos;yin / Topshiriq
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMainTab("assignments");
+                void refreshAssignments();
+              }}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                mainTab === "assignments"
+                  ? "bg-emerald-600 text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>Mening Topshiriqlarim ({assignments.length})</span>
+            </button>
+          </div>
+
+          <Link
+            href="/play"
+            target="_blank"
+            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-emerald-300"
+          >
+            O&apos;quvchi sahifasi (/play) ↗
+          </Link>
+        </div>
       </header>
 
-      {/* 9 Regions Lobby Grid */}
+      {/* Main Content: 9 Regions Grid OR Assignments Manager */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-6 sm:p-8">
-        <div className="mb-6 flex items-center justify-between">
-          <h2 className="text-lg font-bold text-slate-200">
-            Hudud yoki davrni tanlang ({catalog?.regions.length || 9} ta yo&apos;nalish)
-          </h2>
-        </div>
-
-        {!catalog ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {Array.from({ length: 9 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="h-44 rounded-3xl bg-slate-900 border border-slate-800 animate-pulse"
-              />
-            ))}
-          </div>
+        {mainTab === "assignments" ? (
+          <AssignmentsManager
+            token={token}
+            assignments={assignments}
+            selectedId={selectedAssignmentId}
+            onSelectId={setSelectedAssignmentId}
+            onRefreshList={() => refreshAssignments(token)}
+            onCreateNewClick={() => {
+              setMode("assignment");
+              setMainTab("regions");
+            }}
+          />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {catalog.regions.map((reg) => {
-              const rec = records[reg.id];
-              return (
-                <button
-                  key={reg.id}
-                  type="button"
-                  onClick={() => openRegionModal(reg)}
-                  className="group text-left bg-slate-900/90 hover:bg-slate-900 border-2 border-slate-800 hover:border-indigo-500/80 rounded-3xl p-6 transition-all shadow-lg hover:shadow-indigo-500/10 flex flex-col justify-between gap-4"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="w-14 h-14 rounded-2xl bg-slate-950 border border-slate-800 group-hover:border-indigo-500/40 flex items-center justify-center shrink-0 transition">
-                      <RegionBadgeIcon icon={reg.icon} />
-                    </div>
-                    <span className="px-3 py-1 rounded-full bg-slate-950 border border-slate-800 text-xs font-bold text-slate-300">
-                      {reg.count} ta hudud
-                    </span>
-                  </div>
+          <>
+            <div className="mb-6 flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-200">
+                Hudud yoki davrni tanlang ({catalog?.regions.length || 9} ta yo&apos;nalish)
+              </h2>
+            </div>
 
-                  <div>
-                    <h3 className="text-xl font-black text-white group-hover:text-indigo-300 transition">
-                      {reg.name_uz}
-                    </h3>
-                    <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                      {reg.description_uz}
-                    </p>
-                  </div>
+            {!catalog ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {Array.from({ length: 9 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="h-44 rounded-3xl bg-slate-900 border border-slate-800 animate-pulse"
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {catalog.regions.map((reg) => {
+                  const rec = records[reg.id];
+                  return (
+                    <button
+                      key={reg.id}
+                      type="button"
+                      onClick={() => openRegionModal(reg)}
+                      className="group text-left bg-slate-900/90 hover:bg-slate-900 border-2 border-slate-800 hover:border-indigo-500/80 rounded-3xl p-6 transition-all shadow-lg hover:shadow-indigo-500/10 flex flex-col justify-between gap-4"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="w-14 h-14 rounded-2xl bg-slate-950 border border-slate-800 group-hover:border-indigo-500/40 flex items-center justify-center shrink-0 transition">
+                          <RegionBadgeIcon icon={reg.icon} />
+                        </div>
+                        <span className="px-3 py-1 rounded-full bg-slate-950 border border-slate-800 text-xs font-bold text-slate-300">
+                          {reg.count} ta hudud
+                        </span>
+                      </div>
 
-                  <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 text-amber-300 font-bold">
-                      <Trophy className="w-4 h-4 text-amber-400" />
-                      {rec
-                        ? `Rekord: ${rec.best_score} ball (${rec.best_player_name})`
-                        : "1v1 Rekord: Hali yo'q"}
-                    </span>
-                    <span className="text-indigo-400 font-bold group-hover:translate-x-0.5 transition">
-                      Boshlash →
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+                      <div>
+                        <h3 className="text-xl font-black text-white group-hover:text-indigo-300 transition">
+                          {reg.name_uz}
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                          {reg.description_uz}
+                        </p>
+                      </div>
+
+                      <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
+                        <span className="flex items-center gap-1.5 text-amber-300 font-bold">
+                          <Trophy className="w-4 h-4 text-amber-400" />
+                          {rec
+                            ? `Rekord: ${rec.best_score} ball (${rec.best_player_name})`
+                            : "1v1 Rekord: Hali yo'q"}
+                        </span>
+                        <span className="text-indigo-400 font-bold group-hover:translate-x-0.5 transition">
+                          Boshlash →
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </main>
 
       {/* Game Settings Modal */}
       {selectedRegion && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800">
+          <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl">
+            <div className="sticky top-0 z-10 bg-slate-900 flex items-center justify-between px-6 py-4 border-b border-slate-800">
               <div className="flex items-center gap-3">
                 <RegionBadgeIcon icon={selectedRegion.icon} />
                 <div>
@@ -410,38 +531,54 @@ export default function QuizLobbyPage() {
               {/* 1. Game Mode Toggle */}
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                  1. O&apos;yin rejimi
+                  1. Rejimni tanlang
                 </label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setMode("duel")}
-                    className={`p-4 rounded-2xl border-2 text-left transition ${
+                    className={`p-3.5 rounded-2xl border-2 text-left transition ${
                       mode === "duel"
                         ? "bg-blue-600/15 border-blue-500 text-white"
                         : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
                     }`}
                   >
-                    <Swords className="w-6 h-6 text-blue-400 mb-2" />
-                    <div className="font-bold text-sm">1v1 Duel (Smartboard)</div>
+                    <Swords className="w-5 h-5 text-blue-400 mb-1.5" />
+                    <div className="font-bold text-sm">1v1 Duel</div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
-                      Bitta ekranda ikki o&apos;quvchi bellashuvi
+                      Doskada 2 o&apos;quvchi bellashuvi
                     </div>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setMode("kahoot")}
-                    className={`p-4 rounded-2xl border-2 text-left transition ${
+                    className={`p-3.5 rounded-2xl border-2 text-left transition ${
                       mode === "kahoot"
                         ? "bg-indigo-600/15 border-indigo-500 text-white"
                         : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
                     }`}
                   >
-                    <Users className="w-6 h-6 text-indigo-400 mb-2" />
-                    <div className="font-bold text-sm">Onlayn Viktorina (Kahoot)</div>
+                    <Users className="w-5 h-5 text-indigo-400 mb-1.5" />
+                    <div className="font-bold text-sm">Jonli Kahoot</div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
-                      O&apos;quvchilar telefonlardan PIN-kod bilan qatnashadi
+                      Sinfda PIN-kod bilan real vaqtda
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMode("assignment")}
+                    className={`p-3.5 rounded-2xl border-2 text-left transition ${
+                      mode === "assignment"
+                        ? "bg-emerald-600/15 border-emerald-500 text-white"
+                        : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    <ClipboardList className="w-5 h-5 text-emerald-400 mb-1.5" />
+                    <div className="font-bold text-sm">Topshiriq (Link)</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      Uyga vazifa — link orqali yechiladi
                     </div>
                   </button>
                 </div>
@@ -523,7 +660,7 @@ export default function QuizLobbyPage() {
                     />
                   </div>
                 </div>
-              ) : (
+              ) : mode === "kahoot" ? (
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
                     Har bir savol uchun taymer
@@ -546,6 +683,151 @@ export default function QuizLobbyPage() {
                     ))}
                   </div>
                 </div>
+              ) : (
+                <div className="space-y-4 pt-1 border-t border-slate-800">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      Topshiriq nomi
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={140}
+                      value={assignTitle}
+                      onChange={(e) => setAssignTitle(e.target.value)}
+                      placeholder="Masalan: 8-A sinf — O'zbekiston viloyatlari"
+                      className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      Javob berish usuli
+                    </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setAssignAnswerMode("markers")}
+                        className={`p-3 rounded-xl border text-left transition ${
+                          assignAnswerMode === "markers"
+                            ? "bg-indigo-600/20 border-indigo-500 text-white"
+                            : "bg-slate-950 border-slate-800 text-slate-400"
+                        }`}
+                      >
+                        <div className="font-bold text-xs">4 ta nuqta (A / B / C / D)</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          Xaritadagi 4 ta belgidan to&apos;g&apos;risini tanlaydi
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAssignAnswerMode("map_click")}
+                        className={`flex flex-col p-3 rounded-xl border text-left transition ${
+                          assignAnswerMode === "map_click"
+                            ? "bg-emerald-600/20 border-emerald-500 text-white"
+                            : "bg-slate-950 border-slate-800 text-slate-400"
+                        }`}
+                      >
+                        <div className="font-bold text-xs flex items-center gap-1">
+                          <MousePointerClick className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Xaritadan bosish</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          To&apos;g&apos;ridan-to&apos;g&apos;ri hudud ustiga bosib topadi
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                        Savol taymeri
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { val: 0, label: "Vaqtsiz" },
+                          { val: 15, label: "15s" },
+                          { val: 20, label: "20s" },
+                          { val: 30, label: "30s" },
+                        ].map((opt) => (
+                          <button
+                            key={opt.val}
+                            type="button"
+                            onClick={() => setAssignTimer(opt.val)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                              assignTimer === opt.val
+                                ? "bg-amber-600 border-amber-500 text-white"
+                                : "bg-slate-950 border-slate-800 text-slate-300"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                        Urinishlar soni
+                      </label>
+                      <div className="flex gap-2">
+                        {[
+                          { val: 1, label: "1 marta" },
+                          { val: 0, label: "Cheksiz" },
+                        ].map((opt) => (
+                          <button
+                            key={opt.val}
+                            type="button"
+                            onClick={() => setAssignMaxAttempts(opt.val)}
+                            className={`flex-1 px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                              assignMaxAttempts === opt.val
+                                ? "bg-indigo-600 border-indigo-500 text-white"
+                                : "bg-slate-950 border-slate-800 text-slate-300"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      Topshirish muddati (Deadline)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { val: 0, label: "Muddatsiz" },
+                        { val: 24, label: "24 soat" },
+                        { val: 72, label: "3 kun" },
+                        { val: 168, label: "7 kun" },
+                        { val: -1, label: "Aniq sana" },
+                      ].map((opt) => (
+                        <button
+                          key={opt.val}
+                          type="button"
+                          onClick={() => setAssignDeadlineHours(opt.val)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                            assignDeadlineHours === opt.val
+                              ? "bg-emerald-600 border-emerald-500 text-white"
+                              : "bg-slate-950 border-slate-800 text-slate-300"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    {assignDeadlineHours === -1 && (
+                      <input
+                        type="datetime-local"
+                        value={assignCustomDeadline}
+                        onChange={(e) => setAssignCustomDeadline(e.target.value)}
+                        className="mt-2 w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"
+                      />
+                    )}
+                  </div>
+                </div>
               )}
 
               <button
@@ -554,17 +836,25 @@ export default function QuizLobbyPage() {
                 onClick={() => {
                   if (mode === "duel") {
                     void startDuelGame(selectedRegion, subregionId, questionCount);
-                  } else {
+                  } else if (mode === "kahoot") {
                     void startKahootRoom(selectedRegion, subregionId, questionCount);
+                  } else {
+                    void createAssignment(selectedRegion, subregionId, questionCount);
                   }
                 }}
-                className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black text-base shadow-xl shadow-indigo-600/25 transition"
+                className={`w-full py-3.5 rounded-2xl disabled:opacity-50 text-white font-black text-base shadow-xl transition ${
+                  mode === "assignment"
+                    ? "bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/25"
+                    : "bg-indigo-600 hover:bg-indigo-500 shadow-indigo-600/25"
+                }`}
               >
                 {starting
                   ? "Yuklanmoqda..."
                   : mode === "duel"
                   ? "1v1 Bellashuvni Boshlash"
-                  : "Onlayn Xona Yaratish (PIN olish)"}
+                  : mode === "kahoot"
+                  ? "Onlayn Xona Yaratish (PIN olish)"
+                  : "Topshiriq Linkini Yaratish"}
               </button>
             </div>
           </div>

@@ -7,7 +7,8 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services.quiz_engine import load_quiz_catalog, quiz_manager
+from app.services.quiz_engine import build_assignment_questions, load_quiz_catalog, quiz_manager
+from app.services.spatial_store import store
 
 
 def test_catalog_integrity() -> None:
@@ -322,8 +323,170 @@ def test_http_fallback_and_mixed_room() -> None:
             assert host_react["sender"] == "HTTP-Ali"
 
 
+def test_distractor_variety() -> None:
+    """Verify distractors rotate and vary across consecutive questions instead of repeating the same 3 extremes."""
+    _reg, _sub, qs = build_assignment_questions("uzbekistan", "all", 10)
+    assert len(qs) == 10
+    all_wrong_ids: set[str] = set()
+    sets_per_q: list[frozenset[str]] = []
+    for q in qs:
+        target_id = q["item"]["id"]
+        wrong_ids = frozenset(m["item_id"] for m in q["markers"] if m["item_id"] != target_id)
+        assert len(wrong_ids) == 3
+        all_wrong_ids.update(wrong_ids)
+        sets_per_q.append(wrong_ids)
+    # Consecutive questions should vary wrong options cleanly across Uzbekistan
+    assert len(all_wrong_ids) >= 6, f"Expected >=6 distinct distractor IDs, got {len(all_wrong_ids)}"
+    assert len(set(sets_per_q)) >= 4, "Distractor sets are repeating too often!"
+
+
+def test_assignments_lifecycle() -> None:
+    """Verify Teacher Assignments CRUD, Public Student Markers & Map-Click Flows, Leaderboard & CSV."""
+    client = TestClient(app)
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "admin@chronoatlas.org", "password": "ChronoAdmin2026!"},
+    )
+    assert login_res.status_code == 200
+    token = login_res.json()["access_token"]
+    auth_headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Teacher creates a markers assignment (max_attempts = 1)
+    c1 = client.post(
+        "/api/quiz/assignments",
+        headers=auth_headers,
+        json={
+            "title": "8-A O'zbekiston Marker Test",
+            "region_id": "uzbekistan",
+            "subregion_id": "all",
+            "answer_mode": "markers",
+            "question_count": 2,
+            "time_limit": 20,
+            "max_attempts": 1,
+        },
+    )
+    assert c1.status_code == 200
+    a1 = c1.json()["assignment"]
+    code1 = a1["code"]
+    id1 = a1["id"]
+
+    # 2. Public info (NO JWT!)
+    pub1 = client.get(f"/api/quiz/public/assignments/{code1}")
+    assert pub1.status_code == 200
+    assert pub1.json()["title"] == "8-A O'zbekiston Marker Test"
+    assert pub1.json()["answer_mode"] == "markers"
+
+    # 3. Student starts assignment -> no answer key leaked
+    st1 = client.post(
+        f"/api/quiz/public/assignments/{code1}/start",
+        json={"student_name": "Dilshod Alimov", "student_class": "8-A"},
+    )
+    assert st1.status_code == 200
+    d1 = st1.json()
+    att_id1 = d1["attempt_id"]
+    assert d1["status"] == "in_progress"
+    assert "correct_letter" not in d1["question"]
+    assert "id" not in d1["question"]
+    assert len(d1["question"]["markers"]) == 4
+
+    att_row = store.get_assignment_attempt(att_id1)
+    assert att_row is not None
+    stored_qs = json.loads(att_row["questions_json"])
+
+    # Answer both questions correctly
+    for idx in range(2):
+        ans_r = client.post(
+            f"/api/quiz/public/assignments/{code1}/attempts/{att_id1}/answer",
+            json={"choice": stored_qs[idx]["correct_letter"]},
+        )
+        assert ans_r.status_code == 200
+        ans_body = ans_r.json()
+        assert ans_body["feedback"]["is_correct"] is True
+
+    assert ans_body["status"] == "completed"
+    assert ans_body["score"] >= 1000
+    assert ans_body["rank"] == 1
+    assert len(ans_body["leaderboard"]) == 1
+
+    # Second attempt blocked when max_attempts = 1
+    st1_again = client.post(
+        f"/api/quiz/public/assignments/{code1}/start",
+        json={"student_name": "Dilshod Alimov", "student_class": "8-A"},
+    )
+    assert st1_again.status_code == 409
+
+    # 4. Teacher creates a map_click assignment (unlimited attempts, no timer)
+    c2 = client.post(
+        "/api/quiz/assignments",
+        headers=auth_headers,
+        json={
+            "title": "7-B Xaritadan bosish",
+            "region_id": "uzbekistan",
+            "subregion_id": "fergana",
+            "answer_mode": "map_click",
+            "question_count": 2,
+            "time_limit": 0,
+            "max_attempts": 0,
+        },
+    )
+    assert c2.status_code == 200
+    a2 = c2.json()["assignment"]
+    code2 = a2["code"]
+    id2 = a2["id"]
+
+    st2 = client.post(
+        f"/api/quiz/public/assignments/{code2}/start",
+        json={"student_name": "Madina", "student_class": "7-B"},
+    )
+    assert st2.status_code == 200
+    att_id2 = st2.json()["attempt_id"]
+    assert "markers" not in st2.json()["question"]
+    stored_qs2 = json.loads(store.get_assignment_attempt(att_id2)["questions_json"])
+
+    for idx in range(2):
+        ans_r = client.post(
+            f"/api/quiz/public/assignments/{code2}/attempts/{att_id2}/answer",
+            json={"picked_item_id": stored_qs2[idx]["item"]["id"]},
+        )
+        assert ans_r.status_code == 200
+    assert ans_r.json()["status"] == "completed"
+    assert ans_r.json()["score"] >= 200
+
+    # 5. Teacher lists, checks report, downloads CSV, closes, and deletes
+    lst = client.get("/api/quiz/assignments", headers=auth_headers)
+    assert lst.status_code == 200
+    ids = {x["id"] for x in lst.json()["assignments"]}
+    assert id1 in ids and id2 in ids
+
+    csv_r = client.get(f"/api/quiz/assignments/{id1}/export.csv?token={token}")
+    assert csv_r.status_code == 200
+    assert "Dilshod Alimov" in csv_r.text
+    assert "8-A" in csv_r.text
+
+    patch_r = client.patch(
+        f"/api/quiz/assignments/{id2}",
+        headers=auth_headers,
+        json={"is_closed": True},
+    )
+    assert patch_r.status_code == 200
+    assert patch_r.json()["assignment"]["is_closed"] is True
+
+    closed_start = client.post(
+        f"/api/quiz/public/assignments/{code2}/start",
+        json={"student_name": "Sardor", "student_class": "7-B"},
+    )
+    assert closed_start.status_code == 403
+
+    assert client.delete(f"/api/quiz/assignments/{id1}", headers=auth_headers).status_code == 200
+    assert client.delete(f"/api/quiz/assignments/{id2}", headers=auth_headers).status_code == 200
+    assert client.get(f"/api/quiz/public/assignments/{code1}").status_code == 404
+
+
 if __name__ == "__main__":
     test_catalog_integrity()
+    test_distractor_variety()
     test_quiz_records_and_websocket_lifecycle()
     test_http_fallback_and_mixed_room()
+    test_assignments_lifecycle()
     print("ALL QUIZ & WEBSOCKET TESTS PASSED!")

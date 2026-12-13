@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import csv
+import io
+import json
+import math
 import os
 import secrets
 import sqlite3
 import time
 import uuid
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import Response
@@ -15,6 +20,7 @@ from fastapi.responses import Response
 from app.core.jdn import date_to_jdn, jdn_to_date
 from app.core.security import (
     create_access_token,
+    decode_access_token,
     get_current_user,
     require_admin_or_curator,
 )
@@ -24,6 +30,10 @@ from app.schemas import (
     FeedbackStatusUpdate,
     LoginRequest,
     NoteCreateRequest,
+    QuizAssignmentAnswerRequest,
+    QuizAssignmentCreateRequest,
+    QuizAssignmentPatchRequest,
+    QuizAssignmentStartRequest,
     QuizHttpAnswerRequest,
     QuizHttpJoinRequest,
     QuizHttpReactionRequest,
@@ -32,7 +42,7 @@ from app.schemas import (
     TerritoryUpsertRequest,
     UserCreateRequest,
 )
-from app.services.quiz_engine import quiz_manager
+from app.services.quiz_engine import build_assignment_questions, quiz_manager
 from app.services.spatial_store import store
 
 app = FastAPI(
@@ -417,6 +427,426 @@ async def quiz_http_send_reaction(pin: str, req: QuizHttpReactionRequest) -> dic
     player.last_http_seen_at = time.monotonic()
     await room.send_reaction(player, req.emoji.strip())
     return {"ok": True}
+
+
+# ---------------- Self-Paced Quiz Assignments (Link Mode) ----------------
+
+def _enrich_assignment_meta(assignment: dict[str, Any]) -> dict[str, Any]:
+    catalog = quiz_manager.get_catalog()
+    region = next((r for r in catalog["regions"] if r["id"] == assignment["region_id"]), None)
+    subregion = None
+    if region:
+        subregion = next(
+            (s for s in region.get("subregions", []) if s["id"] == assignment["subregion_id"]),
+            region.get("subregions", [None])[0],
+        )
+    return {
+        **assignment,
+        "region_name_uz": region["name_uz"] if region else assignment["region_id"],
+        "subregion_name_uz": subregion["name_uz"] if subregion else assignment["subregion_id"],
+        "geojson_url": region["geojson_url"] if region else "",
+        "bbox": subregion["bbox"] if subregion else (region["bbox"] if region else [-180, -60, 180, 75]),
+    }
+
+
+def _sanitize_assignment_question(q: dict[str, Any], answer_mode: str) -> dict[str, Any]:
+    item = q["item"]
+    payload: dict[str, Any] = {
+        "index": q["index"],
+        "name_uz": item["name_uz"],
+        "capital_uz": item.get("capital_uz", ""),
+        "hint_uz": item.get("hint_uz", ""),
+        "bbox": item.get("bbox"),
+    }
+    if answer_mode == "markers":
+        payload["markers"] = [
+            {"letter": m["letter"], "lng": m["lng"], "lat": m["lat"]}
+            for m in q.get("markers", [])
+        ]
+        payload["options"] = [m["letter"] for m in q.get("markers", [])]
+    return payload
+
+
+def _build_attempt_response(assignment: dict[str, Any], att: dict[str, Any]) -> dict[str, Any]:
+    enriched = _enrich_assignment_meta(assignment)
+    questions = json.loads(att["questions_json"])
+    total_q = att["total_questions"]
+    status_val = att["status"]
+    time_limit = int(assignment["time_limit"] or 0)
+
+    base: dict[str, Any] = {
+        "attempt_id": att["id"],
+        "status": status_val,
+        "student_name": att["student_name"],
+        "student_class": att["student_class"],
+        "current_index": att["current_index"],
+        "total_questions": total_q,
+        "score": att["score"],
+        "correct_count": att["correct_count"],
+        "accuracy": round((att["correct_count"] / total_q) * 100.0, 1) if total_q else 0.0,
+        "streak": att["streak"],
+        "best_streak": att["best_streak"],
+        "assignment": {
+            "code": enriched["code"],
+            "title": enriched["title"],
+            "region_id": enriched["region_id"],
+            "region_name_uz": enriched["region_name_uz"],
+            "subregion_id": enriched["subregion_id"],
+            "subregion_name_uz": enriched["subregion_name_uz"],
+            "geojson_url": enriched["geojson_url"],
+            "bbox": enriched["bbox"],
+            "answer_mode": enriched["answer_mode"],
+            "time_limit": time_limit,
+            "max_attempts": enriched["max_attempts"],
+            "deadline_at": enriched["deadline_at"],
+        },
+    }
+
+    if status_val == "in_progress" and 0 <= att["current_index"] < len(questions):
+        cur_q = questions[att["current_index"]]
+        base["question"] = _sanitize_assignment_question(cur_q, assignment["answer_mode"])
+        if time_limit > 0:
+            elapsed = max(0.0, time.monotonic() - float(att["question_started_at"] or time.monotonic()))
+            base["remaining_seconds"] = max(0, math.ceil(time_limit - elapsed))
+        else:
+            base["remaining_seconds"] = 0
+    else:
+        completed = store.list_assignment_attempts(assignment["id"], completed_only=True)
+        my_rank = next((r["rank"] for r in completed if r["attempt_id"] == att["id"]), 1)
+        base["rank"] = my_rank
+        base["total_completed"] = len(completed)
+        base["leaderboard"] = completed[:10]
+
+    return base
+
+
+def _require_assignment_owner(assignment_id: str, user: dict[str, Any]) -> dict[str, Any]:
+    assignment = store.get_quiz_assignment_by_id(assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Topshiriq topilmadi.")
+    if assignment["creator_user_id"] != user["id"] and user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Ushbu topshiriqqa ruxsat yo'q.")
+    return assignment
+
+
+@app.post("/api/quiz/assignments")
+def create_quiz_assignment(
+    req: QuizAssignmentCreateRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        # Validate region/subregion & question pool before saving
+        _reg, _sub, qs = build_assignment_questions(
+            req.region_id, req.subregion_id, req.question_count
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    created = store.create_quiz_assignment(
+        creator_user_id=user["id"],
+        title=req.title,
+        region_id=req.region_id,
+        subregion_id=req.subregion_id,
+        answer_mode=req.answer_mode,
+        question_count=req.question_count,
+        time_limit=req.time_limit,
+        max_attempts=req.max_attempts,
+        deadline_at=req.deadline_at,
+    )
+    enriched = _enrich_assignment_meta(created)
+    enriched["effective_question_count"] = len(qs)
+    return {"assignment": enriched}
+
+
+@app.get("/api/quiz/assignments")
+def list_quiz_assignments(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    items = store.list_quiz_assignments(user["id"], is_admin=(user.get("role") == "admin"))
+    return {"assignments": [_enrich_assignment_meta(x) for x in items]}
+
+
+@app.get("/api/quiz/assignments/{assignment_id}")
+def get_quiz_assignment_report(
+    assignment_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    assignment = _require_assignment_owner(assignment_id, user)
+    attempts = store.list_assignment_attempts(assignment["id"], completed_only=False)
+    return {
+        "assignment": _enrich_assignment_meta(assignment),
+        "attempts": attempts,
+    }
+
+
+@app.patch("/api/quiz/assignments/{assignment_id}")
+def patch_quiz_assignment(
+    assignment_id: str,
+    req: QuizAssignmentPatchRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_assignment_owner(assignment_id, user)
+    updated = store.set_quiz_assignment_closed(assignment_id, req.is_closed)
+    assert updated is not None
+    return {"assignment": _enrich_assignment_meta(updated)}
+
+
+@app.delete("/api/quiz/assignments/{assignment_id}")
+def delete_quiz_assignment(
+    assignment_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_assignment_owner(assignment_id, user)
+    store.delete_quiz_assignment(assignment_id)
+    return {"ok": True}
+
+
+@app.get("/api/quiz/assignments/{assignment_id}/export.csv")
+def export_quiz_assignment_csv(
+    assignment_id: str,
+    token: str = Query("", description="Optional bearer token for browser link downloads"),
+    authorization: Optional[str] = Header(default=None),
+) -> Response:
+    jwt_token = token.strip()
+    if not jwt_token and authorization and authorization.lower().startswith("bearer "):
+        jwt_token = authorization.split(" ", 1)[1].strip()
+    if not jwt_token:
+        raise HTTPException(status_code=401, detail="Avtorizatsiya talab qilinadi.")
+    user = decode_access_token(jwt_token)
+    assignment = _require_assignment_owner(assignment_id, user)
+    attempts = store.list_assignment_attempts(assignment["id"], completed_only=False)
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "O'rin",
+            "Ism-familiya",
+            "Sinf",
+            "Holat",
+            "Ball",
+            "To'g'ri javoblar",
+            "Jami savollar",
+            "Aniqlik (%)",
+            "Eng yaxshi seriya",
+            "Yakunlangan vaqt",
+        ]
+    )
+    for row in attempts:
+        writer.writerow(
+            [
+                row["rank"],
+                row["student_name"],
+                row["student_class"],
+                "Yakunlangan" if row["status"] == "completed" else "Jarayonda",
+                row["score"],
+                row["correct_count"],
+                row["total_questions"],
+                row["accuracy"],
+                row["best_streak"],
+                row["completed_at"] or "",
+            ]
+        )
+    csv_text = "\ufeff" + buf.getvalue()
+    return Response(
+        content=csv_text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="topshiriq_{assignment["code"]}_natijalar.csv"'
+        },
+    )
+
+
+# ---- Public Student Assignment Endpoints (NO JWT) ----
+
+@app.get("/api/quiz/public/assignments/{code}")
+def get_public_assignment_info(code: str) -> dict[str, Any]:
+    assignment = store.get_quiz_assignment_by_code(code)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Topshiriq topilmadi.")
+    enriched = _enrich_assignment_meta(assignment)
+    _, _, qs = build_assignment_questions(
+        assignment["region_id"], assignment["subregion_id"], assignment["question_count"]
+    )
+    return {
+        "code": enriched["code"],
+        "title": enriched["title"],
+        "region_id": enriched["region_id"],
+        "region_name_uz": enriched["region_name_uz"],
+        "subregion_id": enriched["subregion_id"],
+        "subregion_name_uz": enriched["subregion_name_uz"],
+        "geojson_url": enriched["geojson_url"],
+        "bbox": enriched["bbox"],
+        "answer_mode": enriched["answer_mode"],
+        "question_count": len(qs),
+        "time_limit": enriched["time_limit"],
+        "max_attempts": enriched["max_attempts"],
+        "deadline_at": enriched["deadline_at"],
+        "is_closed": enriched["is_closed"],
+        "is_expired": enriched["is_expired"],
+        "completed_count": enriched["completed_count"],
+    }
+
+
+@app.post("/api/quiz/public/assignments/{code}/start")
+def start_public_assignment_attempt(
+    code: str, req: QuizAssignmentStartRequest
+) -> dict[str, Any]:
+    assignment = store.get_quiz_assignment_by_code(code)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Topshiriq topilmadi.")
+
+    # Allow resuming an already existing attempt even cleanly if matching code
+    if req.resume_attempt_id:
+        existing_att = store.get_assignment_attempt(req.resume_attempt_id)
+        if existing_att and existing_att["assignment_id"] == assignment["id"]:
+            return _build_attempt_response(assignment, existing_att)
+
+    if assignment["is_closed"]:
+        raise HTTPException(status_code=403, detail="Ushbu topshiriq o'qituvchi tomonidan yopilgan.")
+    if assignment["is_expired"]:
+        raise HTTPException(status_code=403, detail="Topshiriq topshirish muddati tugagan.")
+
+    clean_name = req.student_name.strip()[:60]
+    clean_class = (req.student_class or "").strip()[:30]
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Ism-familiyangizni kiriting.")
+
+    student_key = f"{clean_name.lower()}::{clean_class.lower()}"
+
+    in_prog = store.find_in_progress_attempt(assignment["id"], student_key)
+    if in_prog:
+        return _build_attempt_response(assignment, in_prog)
+
+    max_attempts = int(assignment["max_attempts"] or 0)
+    if max_attempts > 0:
+        done_cnt = store.count_student_completed_attempts(assignment["id"], student_key)
+        if done_cnt >= max_attempts:
+            raise HTTPException(
+                status_code=409,
+                detail="Siz ushbu topshiriqni maksimal urinish soni bo'yicha allaqachon topshirgansiz.",
+            )
+
+    _, _, questions = build_assignment_questions(
+        assignment["region_id"], assignment["subregion_id"], assignment["question_count"]
+    )
+    att = store.create_assignment_attempt(
+        assignment_id=assignment["id"],
+        student_name=clean_name,
+        student_class=clean_class,
+        student_key=student_key,
+        questions=questions,
+        started_ts=time.monotonic(),
+    )
+    return _build_attempt_response(assignment, att)
+
+
+@app.get("/api/quiz/public/assignments/{code}/attempts/{attempt_id}")
+def get_public_assignment_attempt(code: str, attempt_id: str) -> dict[str, Any]:
+    assignment = store.get_quiz_assignment_by_code(code)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Topshiriq topilmadi.")
+    att = store.get_assignment_attempt(attempt_id)
+    if not att or att["assignment_id"] != assignment["id"]:
+        raise HTTPException(status_code=404, detail="Urinish topilmadi.")
+    return _build_attempt_response(assignment, att)
+
+
+@app.post("/api/quiz/public/assignments/{code}/attempts/{attempt_id}/answer")
+def submit_public_assignment_answer(
+    code: str, attempt_id: str, req: QuizAssignmentAnswerRequest
+) -> dict[str, Any]:
+    assignment = store.get_quiz_assignment_by_code(code)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Topshiriq topilmadi.")
+    att = store.get_assignment_attempt(attempt_id)
+    if not att or att["assignment_id"] != assignment["id"]:
+        raise HTTPException(status_code=404, detail="Urinish topilmadi.")
+    if att["status"] != "in_progress":
+        return _build_attempt_response(assignment, att)
+
+    questions = json.loads(att["questions_json"])
+    answers = json.loads(att["answers_json"])
+    idx = int(att["current_index"])
+    if idx >= len(questions):
+        return _build_attempt_response(assignment, att)
+
+    q = questions[idx]
+    target_item = q["item"]
+    answer_mode = assignment["answer_mode"]
+    time_limit = int(assignment["time_limit"] or 0)
+
+    is_correct = False
+    if not req.timed_out:
+        if answer_mode == "markers":
+            choice = (req.choice or "").strip().upper()
+            is_correct = choice == q["correct_letter"]
+        else:
+            picked_id = (req.picked_item_id or "").strip()
+            is_correct = picked_id == target_item["id"]
+
+    score = int(att["score"])
+    correct_count = int(att["correct_count"])
+    streak = int(att["streak"])
+    best_streak = int(att["best_streak"])
+
+    if is_correct:
+        streak += 1
+        best_streak = max(best_streak, streak)
+        correct_count += 1
+        if time_limit > 0:
+            elapsed = max(0.0, time.monotonic() - float(att["question_started_at"] or time.monotonic()))
+            remaining = max(0.0, time_limit - elapsed)
+            speed_score = round(500 + 500 * min(1.0, remaining / max(1, time_limit)))
+            streak_bonus = min(300, (streak - 1) * 100)
+            gained = speed_score + streak_bonus
+        else:
+            gained = 100 + min(60, (streak - 1) * 20)
+        score += gained
+    else:
+        streak = 0
+        gained = 0
+
+    answers.append(
+        {
+            "index": idx,
+            "target_id": target_item["id"],
+            "target_name_uz": target_item["name_uz"],
+            "is_correct": is_correct,
+            "gained": gained,
+            "choice": req.choice,
+            "picked_item_id": req.picked_item_id,
+        }
+    )
+
+    next_idx = idx + 1
+    completed = next_idx >= len(questions)
+    now_ts = time.monotonic()
+    completed_iso = datetime.now(timezone.utc).isoformat() if completed else None
+    updated = store.update_assignment_attempt(
+        attempt_id=att["id"],
+        answers=answers,
+        current_index=next_idx,
+        score=score,
+        correct_count=correct_count,
+        streak=streak,
+        best_streak=best_streak,
+        question_started_at=now_ts,
+        status_val="completed" if completed else "in_progress",
+        completed_at=completed_iso,
+    )
+
+    state_payload = _build_attempt_response(assignment, updated)
+    state_payload["feedback"] = {
+        "is_correct": is_correct,
+        "gained": gained,
+        "correct_item_id": target_item["id"],
+        "correct_name_uz": target_item["name_uz"],
+        "capital_uz": target_item.get("capital_uz", ""),
+        "correct_letter": q.get("correct_letter") if answer_mode == "markers" else None,
+        "picked_item_id": req.picked_item_id,
+    }
+    return state_payload
 
 
 @app.websocket("/ws/quiz/{pin}")

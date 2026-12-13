@@ -146,6 +146,42 @@ class PlatformStore:
                     updated_at TEXT NOT NULL,
                     UNIQUE(user_id, region_id)
                 );
+
+                CREATE TABLE IF NOT EXISTS quiz_assignments (
+                    id TEXT PRIMARY KEY,
+                    code TEXT UNIQUE NOT NULL,
+                    creator_user_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    region_id TEXT NOT NULL,
+                    subregion_id TEXT NOT NULL DEFAULT 'all',
+                    answer_mode TEXT NOT NULL DEFAULT 'markers',
+                    question_count INTEGER NOT NULL DEFAULT 10,
+                    time_limit INTEGER NOT NULL DEFAULT 20,
+                    max_attempts INTEGER NOT NULL DEFAULT 1,
+                    deadline_at TEXT,
+                    is_closed INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS quiz_assignment_attempts (
+                    id TEXT PRIMARY KEY,
+                    assignment_id TEXT NOT NULL,
+                    student_name TEXT NOT NULL,
+                    student_class TEXT NOT NULL DEFAULT '',
+                    student_key TEXT NOT NULL,
+                    questions_json TEXT NOT NULL,
+                    answers_json TEXT NOT NULL DEFAULT '[]',
+                    current_index INTEGER NOT NULL DEFAULT 0,
+                    total_questions INTEGER NOT NULL,
+                    score INTEGER NOT NULL DEFAULT 0,
+                    correct_count INTEGER NOT NULL DEFAULT 0,
+                    streak INTEGER NOT NULL DEFAULT 0,
+                    best_streak INTEGER NOT NULL DEFAULT 0,
+                    question_started_at REAL NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'in_progress',
+                    started_at TEXT NOT NULL,
+                    completed_at TEXT
+                );
                 """
             )
 
@@ -982,6 +1018,308 @@ class PlatformStore:
             "updated_at": now,
             "is_new_record": True,
         }
+
+    # ---------------- Self-Paced Quiz Assignments ----------------
+
+    @staticmethod
+    def _is_deadline_expired(deadline_at: str | None) -> bool:
+        if not deadline_at:
+            return False
+        try:
+            dt = datetime.fromisoformat(deadline_at.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return datetime.now(timezone.utc) > dt
+        except Exception:
+            return False
+
+    def _serialize_assignment(self, row: sqlite3.Row, conn: sqlite3.Connection) -> dict[str, Any]:
+        stats = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS attempt_count,
+                SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
+                AVG(CASE WHEN status = 'completed' AND total_questions > 0
+                    THEN (CAST(correct_count AS REAL) / total_questions) * 100.0
+                    ELSE NULL END) AS avg_acc
+            FROM quiz_assignment_attempts
+            WHERE assignment_id = ?
+            """,
+            (row["id"],),
+        ).fetchone()
+        return {
+            "id": row["id"],
+            "code": row["code"],
+            "creator_user_id": row["creator_user_id"],
+            "title": row["title"],
+            "region_id": row["region_id"],
+            "subregion_id": row["subregion_id"],
+            "answer_mode": row["answer_mode"],
+            "question_count": row["question_count"],
+            "time_limit": row["time_limit"],
+            "max_attempts": row["max_attempts"],
+            "deadline_at": row["deadline_at"],
+            "is_closed": bool(row["is_closed"]),
+            "is_expired": self._is_deadline_expired(row["deadline_at"]),
+            "created_at": row["created_at"],
+            "attempt_count": int(stats["attempt_count"] or 0),
+            "completed_count": int(stats["completed_count"] or 0),
+            "avg_accuracy": round(float(stats["avg_acc"]), 1) if stats["avg_acc"] is not None else 0.0,
+        }
+
+    def create_quiz_assignment(
+        self,
+        creator_user_id: str,
+        title: str,
+        region_id: str,
+        subregion_id: str,
+        answer_mode: str,
+        question_count: int,
+        time_limit: int,
+        max_attempts: int,
+        deadline_at: str | None,
+    ) -> dict[str, Any]:
+        import random
+
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        aid = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        clean_deadline = deadline_at.strip() if deadline_at and deadline_at.strip() else None
+
+        with self._connect() as conn:
+            code = "".join(random.choice(alphabet) for _ in range(8))
+            while conn.execute(
+                "SELECT 1 FROM quiz_assignments WHERE code = ?", (code,)
+            ).fetchone():
+                code = "".join(random.choice(alphabet) for _ in range(8))
+
+            conn.execute(
+                """
+                INSERT INTO quiz_assignments (
+                    id, code, creator_user_id, title, region_id, subregion_id,
+                    answer_mode, question_count, time_limit, max_attempts,
+                    deadline_at, is_closed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    aid,
+                    code,
+                    creator_user_id,
+                    title.strip(),
+                    region_id,
+                    subregion_id,
+                    answer_mode,
+                    question_count,
+                    time_limit,
+                    max_attempts,
+                    clean_deadline,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM quiz_assignments WHERE id = ?", (aid,)
+            ).fetchone()
+            return self._serialize_assignment(row, conn)
+
+    def list_quiz_assignments(self, user_id: str, is_admin: bool = False) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if is_admin:
+                rows = conn.execute(
+                    "SELECT * FROM quiz_assignments ORDER BY created_at DESC"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM quiz_assignments WHERE creator_user_id = ? ORDER BY created_at DESC",
+                    (user_id,),
+                ).fetchall()
+            return [self._serialize_assignment(r, conn) for r in rows]
+
+    def get_quiz_assignment_by_id(self, assignment_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM quiz_assignments WHERE id = ?", (assignment_id,)
+            ).fetchone()
+            return self._serialize_assignment(row, conn) if row else None
+
+    def get_quiz_assignment_by_code(self, code: str) -> dict[str, Any] | None:
+        clean = code.strip().upper()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM quiz_assignments WHERE UPPER(code) = ?", (clean,)
+            ).fetchone()
+            return self._serialize_assignment(row, conn) if row else None
+
+    def set_quiz_assignment_closed(
+        self, assignment_id: str, is_closed: bool
+    ) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE quiz_assignments SET is_closed = ? WHERE id = ?",
+                (1 if is_closed else 0, assignment_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM quiz_assignments WHERE id = ?", (assignment_id,)
+            ).fetchone()
+            return self._serialize_assignment(row, conn) if row else None
+
+    def delete_quiz_assignment(self, assignment_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM quiz_assignment_attempts WHERE assignment_id = ?",
+                (assignment_id,),
+            )
+            conn.execute("DELETE FROM quiz_assignments WHERE id = ?", (assignment_id,))
+            conn.commit()
+
+    def list_assignment_attempts(
+        self, assignment_id: str, completed_only: bool = False
+    ) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            sql = (
+                "SELECT id, assignment_id, student_name, student_class, student_key, "
+                "current_index, total_questions, score, correct_count, streak, best_streak, "
+                "status, started_at, completed_at "
+                "FROM quiz_assignment_attempts WHERE assignment_id = ? "
+            )
+            if completed_only:
+                sql += "AND status = 'completed' "
+            sql += "ORDER BY score DESC, correct_count DESC, COALESCE(completed_at, started_at) ASC"
+            rows = conn.execute(sql, (assignment_id,)).fetchall()
+            out: list[dict[str, Any]] = []
+            for idx, r in enumerate(rows):
+                tq = r["total_questions"] or 0
+                acc = round((r["correct_count"] / tq) * 100.0, 1) if tq else 0.0
+                out.append(
+                    {
+                        "rank": idx + 1,
+                        "attempt_id": r["id"],
+                        "student_name": r["student_name"],
+                        "student_class": r["student_class"],
+                        "score": r["score"],
+                        "correct_count": r["correct_count"],
+                        "total_questions": tq,
+                        "accuracy": acc,
+                        "best_streak": r["best_streak"],
+                        "status": r["status"],
+                        "started_at": r["started_at"],
+                        "completed_at": r["completed_at"],
+                    }
+                )
+            return out
+
+    def count_student_completed_attempts(self, assignment_id: str, student_key: str) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM quiz_assignment_attempts "
+                "WHERE assignment_id = ? AND student_key = ? AND status = 'completed'",
+                (assignment_id, student_key),
+            ).fetchone()
+            return int(row["cnt"] or 0)
+
+    def find_in_progress_attempt(self, assignment_id: str, student_key: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM quiz_assignment_attempts "
+                "WHERE assignment_id = ? AND student_key = ? AND status = 'in_progress' "
+                "ORDER BY started_at DESC LIMIT 1",
+                (assignment_id, student_key),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_assignment_attempt(self, attempt_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM quiz_assignment_attempts WHERE id = ?", (attempt_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_assignment_attempt(
+        self,
+        assignment_id: str,
+        student_name: str,
+        student_class: str,
+        student_key: str,
+        questions: list[dict[str, Any]],
+        started_ts: float,
+    ) -> dict[str, Any]:
+        att_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO quiz_assignment_attempts (
+                    id, assignment_id, student_name, student_class, student_key,
+                    questions_json, answers_json, current_index, total_questions,
+                    score, correct_count, streak, best_streak, question_started_at,
+                    status, started_at, completed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, '[]', 0, ?, 0, 0, 0, 0, ?, 'in_progress', ?, NULL)
+                """,
+                (
+                    att_id,
+                    assignment_id,
+                    student_name.strip(),
+                    student_class.strip(),
+                    student_key,
+                    json.dumps(questions, ensure_ascii=False),
+                    len(questions),
+                    started_ts,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM quiz_assignment_attempts WHERE id = ?", (att_id,)
+            ).fetchone()
+            return dict(row)
+
+    def update_assignment_attempt(
+        self,
+        attempt_id: str,
+        answers: list[dict[str, Any]],
+        current_index: int,
+        score: int,
+        correct_count: int,
+        streak: int,
+        best_streak: int,
+        question_started_at: float,
+        status_val: str,
+        completed_at: str | None = None,
+    ) -> dict[str, Any]:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE quiz_assignment_attempts
+                SET answers_json = ?,
+                    current_index = ?,
+                    score = ?,
+                    correct_count = ?,
+                    streak = ?,
+                    best_streak = ?,
+                    question_started_at = ?,
+                    status = ?,
+                    completed_at = ?
+                WHERE id = ?
+                """,
+                (
+                    json.dumps(answers, ensure_ascii=False),
+                    current_index,
+                    score,
+                    correct_count,
+                    streak,
+                    best_streak,
+                    question_started_at,
+                    status_val,
+                    completed_at,
+                    attempt_id,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM quiz_assignment_attempts WHERE id = ?", (attempt_id,)
+            ).fetchone()
+            return dict(row)
 
 
 store = PlatformStore()

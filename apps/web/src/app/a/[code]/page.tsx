@@ -67,6 +67,8 @@ export default function StudentAssignmentPage() {
   const [bufferedNext, setBufferedNext] = useState<AssignmentAttemptState | null>(null);
   const [submittingAnswer, setSubmittingAnswer] = useState(false);
   const [pickedChoice, setPickedChoice] = useState<QuizOptionLetter | null>(null);
+  const [pickedRegionName, setPickedRegionName] = useState<string | null>(null);
+  const [answerError, setAnswerError] = useState<string | null>(null);
 
   const [localTimer, setLocalTimer] = useState(0);
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -220,6 +222,8 @@ export default function StudentAssignmentPage() {
       setFeedback(null);
       setBufferedNext(null);
       setPickedChoice(null);
+      setPickedRegionName(null);
+      setAnswerError(null);
       setLocalTimer(st.remaining_seconds ?? st.assignment.time_limit ?? 0);
     } catch (err: unknown) {
       setStartError(err instanceof Error ? err.message : "Xatolik yuz berdi.");
@@ -231,11 +235,14 @@ export default function StudentAssignmentPage() {
   const submitAnswer = async (opts: {
     choice?: QuizOptionLetter;
     pickedItemId?: string;
+    pickedItemName?: string;
     timedOut?: boolean;
   }) => {
     if (!attempt || feedback || submittingAnswer) return;
     setSubmittingAnswer(true);
+    setAnswerError(null);
     if (opts.choice) setPickedChoice(opts.choice);
+    if (opts.pickedItemName) setPickedRegionName(opts.pickedItemName);
 
     try {
       const res = await fetch(
@@ -252,7 +259,10 @@ export default function StudentAssignmentPage() {
           }),
         }
       );
-      if (!res.ok) throw new Error("Javob saqlanmadi");
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || `Javob saqlanmadi (${res.status})`);
+      }
       const nextState = (await res.json()) as AssignmentAttemptState;
 
       if (nextState.feedback) {
@@ -267,8 +277,14 @@ export default function StudentAssignmentPage() {
         setAttempt(nextState);
         setActiveQuestion(nextState.question || null);
       }
-    } catch {
-      // ignore transient error
+    } catch (err: unknown) {
+      setPickedChoice(null);
+      setPickedRegionName(null);
+      setAnswerError(
+        err instanceof Error
+          ? `${err.message}. Qayta urinib ko'ring.`
+          : "Aloqa xatoligi. Qayta urinib ko'ring."
+      );
     } finally {
       setSubmittingAnswer(false);
     }
@@ -279,6 +295,8 @@ export default function StudentAssignmentPage() {
     setAttempt(bufferedNext);
     setFeedback(null);
     setPickedChoice(null);
+    setPickedRegionName(null);
+    setAnswerError(null);
     if (bufferedNext.status === "completed") {
       window.localStorage.removeItem(storageKey);
       setActiveQuestion(null);
@@ -317,6 +335,8 @@ export default function StudentAssignmentPage() {
       setFeedback(null);
       setBufferedNext(null);
       setPickedChoice(null);
+      setPickedRegionName(null);
+      setAnswerError(null);
       setLocalTimer(st.remaining_seconds ?? st.assignment.time_limit ?? 0);
     } catch (err: unknown) {
       setAttempt(null);
@@ -566,7 +586,6 @@ export default function StudentAssignmentPage() {
   const regionId = attempt.assignment.region_id;
   const subregionId = attempt.assignment.subregion_id;
   const activeBbox: [number, number, number, number] =
-    (regionId === "historical" ? activeQuestion?.bbox : undefined) ||
     attempt.assignment.bbox || [-180, -60, 180, 75];
   const options = activeQuestion?.options || ["A", "B", "C", "D"];
   const timerPct =
@@ -663,6 +682,9 @@ export default function StudentAssignmentPage() {
                       : "Xato / Vaqt tugadi"}
                   </div>
                   <div className="text-xs text-slate-200 truncate">
+                    {!feedback.is_correct && !isMarkersMode && pickedRegionName && (
+                      <span>Siz bosdingiz: <strong>{pickedRegionName}</strong> • </span>
+                    )}
                     To&apos;g&apos;ri javob: <strong>{feedback.correct_name_uz}</strong>
                   </div>
                 </div>
@@ -680,38 +702,62 @@ export default function StudentAssignmentPage() {
           )}
         </div>
 
+        {/* Error Banner */}
+        {answerError && (
+          <div className="shrink-0 px-4 pb-1.5 z-20">
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-red-950/90 border border-red-500/70 px-3.5 py-2 text-xs font-semibold text-red-100">
+              <span>{answerError}</span>
+              <button
+                type="button"
+                onClick={() => setAnswerError(null)}
+                className="shrink-0 p-0.5 rounded hover:bg-red-800/60"
+                aria-label="Yopish"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Interactive Map Card */}
         <div className="flex-1 min-h-[180px] px-4 py-1 flex flex-col">
           <div className="relative flex-1 w-full rounded-2xl overflow-hidden border-2 border-slate-700/80 shadow-xl bg-sky-100">
-            <QuizMapCanvas
-              instanceId="student-assignment-map"
-              geojson={geojson}
-              regionFilterId={regionId}
-              subregionFilterId={subregionId}
-              bbox={activeBbox}
-              correctId={feedback ? feedback.correct_item_id : null}
-              wrongId={
-                feedback && !feedback.is_correct && !isMarkersMode
-                  ? feedback.picked_item_id || null
-                  : null
-              }
-              hoverable={!isMarkersMode && !feedback && !submittingAnswer}
-              compactMarkers={isMarkersMode}
-              skipWorldBasemap={regionId === "uzbekistan"}
-              markers={isMarkersMode ? activeQuestion?.markers || [] : []}
-              revealedLetter={
-                isMarkersMode && feedback ? feedback.correct_letter || null : null
-              }
-              onPickFeature={
-                !isMarkersMode
-                  ? (fid) => {
-                      if (!feedback && !submittingAnswer) {
-                        void submitAnswer({ pickedItemId: fid });
+            <div className="absolute inset-0">
+              <QuizMapCanvas
+                instanceId="student-assignment-map"
+                geojson={geojson}
+                regionFilterId={regionId}
+                subregionFilterId={subregionId}
+                bbox={activeBbox}
+                correctId={feedback ? feedback.correct_item_id : null}
+                wrongId={
+                  feedback && !feedback.is_correct && !isMarkersMode
+                    ? feedback.picked_item_id || null
+                    : null
+                }
+                hoverable={!isMarkersMode && !feedback && !submittingAnswer}
+                compactMarkers={isMarkersMode}
+                skipWorldBasemap={regionId === "uzbekistan"}
+                markers={isMarkersMode ? activeQuestion?.markers || [] : []}
+                revealedLetter={
+                  isMarkersMode && feedback ? feedback.correct_letter || null : null
+                }
+                onPickMarker={
+                  isMarkersMode && !feedback && !submittingAnswer
+                    ? (letter) => void submitAnswer({ choice: letter })
+                    : undefined
+                }
+                onPickFeature={
+                  !isMarkersMode
+                    ? (fid, fname) => {
+                        if (!feedback && !submittingAnswer) {
+                          void submitAnswer({ pickedItemId: fid, pickedItemName: fname });
+                        }
                       }
-                    }
-                  : undefined
-              }
-            />
+                    : undefined
+                }
+              />
+            </div>
             {!geojson && (
               <div className="absolute inset-0 flex items-center justify-center bg-slate-950/60 pointer-events-none">
                 <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/95 border border-slate-700 text-xs font-semibold text-slate-200">

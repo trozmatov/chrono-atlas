@@ -14,7 +14,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="uz">
-      <body className="antialiased overflow-hidden">{children}</body>
+      <body className="antialiased overflow-x-hidden">{children}</body>
     </html>
   );
 }

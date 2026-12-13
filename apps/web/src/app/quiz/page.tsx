@@ -421,7 +421,11 @@ export default function QuizLobbyPage() {
       </header>
 
       {/* Main Content: 9 Regions Grid OR Assignments Manager */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-6 sm:p-8">
+      <main
+        className={`flex-1 w-full mx-auto p-5 sm:p-7 ${
+          mainTab === "assignments" ? "max-w-[1440px]" : "max-w-7xl"
+        }`}
+      >
         {mainTab === "assignments" ? (
           <AssignmentsManager
             token={token}

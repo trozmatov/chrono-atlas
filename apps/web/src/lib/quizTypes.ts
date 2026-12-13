@@ -207,6 +207,39 @@ export interface QuizAssignmentSummary {
   avg_accuracy: number;
 }
 
+export interface QuizAssignmentAnswerDetail {
+  index: number;
+  target_id: string;
+  target_name_uz: string;
+  is_correct: boolean;
+  gained: number;
+  choice?: string | null;
+  picked_item_id?: string | null;
+  picked_name_uz?: string | null;
+}
+
+export interface QuizAssignmentQuestionResponse {
+  attempt_id: string;
+  student_name: string;
+  student_class: string;
+  is_correct: boolean;
+  gained: number;
+  choice?: string | null;
+  picked_name_uz?: string | null;
+}
+
+export interface QuizAssignmentQuestionStat {
+  target_id: string;
+  target_name_uz: string;
+  capital_uz: string;
+  total_answered: number;
+  correct_count: number;
+  wrong_count: number;
+  accuracy: number;
+  common_mistakes: { name_uz: string; count: number }[];
+  responses: QuizAssignmentQuestionResponse[];
+}
+
 export interface QuizAssignmentAttemptRow {
   rank: number;
   attempt_id: string;
@@ -223,6 +256,7 @@ export interface QuizAssignmentAttemptRow {
   last_activity_at?: string;
   started_at: string;
   completed_at: string | null;
+  answers?: QuizAssignmentAnswerDetail[];
 }
 
 export interface PublicAssignmentInfo {

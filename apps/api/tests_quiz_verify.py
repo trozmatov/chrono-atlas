@@ -575,9 +575,19 @@ def test_assignment_pause_early_finish_and_auto_abandon() -> None:
 
     rep = client.get(f"/api/quiz/assignments/{aid}", headers=auth_headers)
     assert rep.status_code == 200
-    rows_by_id = {x["attempt_id"]: x for x in rep.json()["attempts"]}
+    rep_body = rep.json()
+    rows_by_id = {x["attempt_id"]: x for x in rep_body["attempts"]}
     assert rows_by_id[att2]["status"] == "completed"
     assert rows_by_id[att2]["completion_reason"] == "abandoned"
+    assert len(rows_by_id[att1]["answers"]) == 1
+    assert rows_by_id[att1]["answers"][0]["is_correct"] is True
+    qstats = rep_body.get("question_stats") or []
+    assert len(qstats) == 1
+    assert qstats[0]["target_id"] == stored_qs1[0]["item"]["id"]
+    assert qstats[0]["correct_count"] == 1
+    assert qstats[0]["accuracy"] == 100.0
+    assert len(qstats[0]["responses"]) == 1
+    assert qstats[0]["responses"][0]["student_name"] == "Azizbek"
 
     # Student 3: Teacher Force-Finish -> 'teacher_closed', then Teacher Delete
     s3 = client.post(

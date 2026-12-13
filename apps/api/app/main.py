@@ -589,10 +589,99 @@ def get_quiz_assignment_report(
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     assignment = _require_assignment_owner(assignment_id, user)
-    attempts = store.list_assignment_attempts(assignment["id"], completed_only=False)
+    attempts = store.list_assignment_attempts(
+        assignment["id"], completed_only=False, include_answers=True
+    )
+    item_meta_map = {
+        it["id"]: it for it in quiz_manager.get_catalog().get("items", [])
+    }
+
+    by_question: dict[str, dict[str, Any]] = {}
+    for att in attempts:
+        for ans in att.get("answers") or []:
+            picked_id = ans.get("picked_item_id")
+            picked_name_uz = (
+                item_meta_map[picked_id]["name_uz"]
+                if picked_id and picked_id in item_meta_map
+                else None
+            )
+            ans["picked_name_uz"] = picked_name_uz
+
+            tid = str(ans.get("target_id") or "")
+            if not tid:
+                continue
+            meta = item_meta_map.get(tid) or {}
+            tname = str(ans.get("target_name_uz") or meta.get("name_uz") or tid)
+            cap = str(meta.get("capital_uz") or "")
+
+            bucket = by_question.get(tid)
+            if bucket is None:
+                bucket = {
+                    "target_id": tid,
+                    "target_name_uz": tname,
+                    "capital_uz": cap,
+                    "total_answered": 0,
+                    "correct_count": 0,
+                    "wrong_count": 0,
+                    "mistake_counts": {},
+                    "responses": [],
+                }
+                by_question[tid] = bucket
+
+            is_ok = bool(ans.get("is_correct"))
+            bucket["total_answered"] += 1
+            if is_ok:
+                bucket["correct_count"] += 1
+            else:
+                bucket["wrong_count"] += 1
+                if picked_name_uz:
+                    mc = bucket["mistake_counts"]
+                    mc[picked_name_uz] = mc.get(picked_name_uz, 0) + 1
+
+            bucket["responses"].append(
+                {
+                    "attempt_id": att["attempt_id"],
+                    "student_name": att["student_name"],
+                    "student_class": att["student_class"],
+                    "is_correct": is_ok,
+                    "gained": int(ans.get("gained") or 0),
+                    "choice": ans.get("choice"),
+                    "picked_name_uz": picked_name_uz,
+                }
+            )
+
+    question_stats: list[dict[str, Any]] = []
+    for bucket in by_question.values():
+        tot = bucket["total_answered"]
+        acc = round((bucket["correct_count"] / tot) * 100.0, 1) if tot else 0.0
+        mistakes = [
+            {"name_uz": k, "count": v}
+            for k, v in sorted(
+                bucket["mistake_counts"].items(), key=lambda kv: (-kv[1], kv[0])
+            )[:3]
+        ]
+        question_stats.append(
+            {
+                "target_id": bucket["target_id"],
+                "target_name_uz": bucket["target_name_uz"],
+                "capital_uz": bucket["capital_uz"],
+                "total_answered": tot,
+                "correct_count": bucket["correct_count"],
+                "wrong_count": bucket["wrong_count"],
+                "accuracy": acc,
+                "common_mistakes": mistakes,
+                "responses": bucket["responses"],
+            }
+        )
+
+    question_stats.sort(
+        key=lambda q: (q["accuracy"], -q["total_answered"], q["target_name_uz"])
+    )
+
     return {
         "assignment": _enrich_assignment_meta(assignment),
         "attempts": attempts,
+        "question_stats": question_stats,
     }
 
 

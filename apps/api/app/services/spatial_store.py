@@ -1266,7 +1266,10 @@ class PlatformStore:
             conn.commit()
 
     def list_assignment_attempts(
-        self, assignment_id: str, completed_only: bool = False
+        self,
+        assignment_id: str,
+        completed_only: bool = False,
+        include_answers: bool = False,
     ) -> list[dict[str, Any]]:
         self.finalize_stale_attempts(assignment_id=assignment_id)
         with self._connect() as conn:
@@ -1285,26 +1288,27 @@ class PlatformStore:
             for idx, r in enumerate(rows):
                 tq = r["total_questions"] or 0
                 acc = round((r["correct_count"] / tq) * 100.0, 1) if tq else 0.0
-                answered_cnt = len(json.loads(r["answers_json"] or "[]"))
-                out.append(
-                    {
-                        "rank": idx + 1,
-                        "attempt_id": r["id"],
-                        "student_name": r["student_name"],
-                        "student_class": r["student_class"],
-                        "score": r["score"],
-                        "correct_count": r["correct_count"],
-                        "answered_count": answered_cnt,
-                        "total_questions": tq,
-                        "accuracy": acc,
-                        "best_streak": r["best_streak"],
-                        "status": r["status"],
-                        "completion_reason": r["completion_reason"] or "",
-                        "last_activity_at": r["last_activity_at"] or r["started_at"],
-                        "started_at": r["started_at"],
-                        "completed_at": r["completed_at"],
-                    }
-                )
+                parsed_answers = json.loads(r["answers_json"] or "[]")
+                row_dict: dict[str, Any] = {
+                    "rank": idx + 1,
+                    "attempt_id": r["id"],
+                    "student_name": r["student_name"],
+                    "student_class": r["student_class"],
+                    "score": r["score"],
+                    "correct_count": r["correct_count"],
+                    "answered_count": len(parsed_answers),
+                    "total_questions": tq,
+                    "accuracy": acc,
+                    "best_streak": r["best_streak"],
+                    "status": r["status"],
+                    "completion_reason": r["completion_reason"] or "",
+                    "last_activity_at": r["last_activity_at"] or r["started_at"],
+                    "started_at": r["started_at"],
+                    "completed_at": r["completed_at"],
+                }
+                if include_answers:
+                    row_dict["answers"] = parsed_answers
+                out.append(row_dict)
             return out
 
     def count_student_completed_attempts(self, assignment_id: str, student_key: str) -> int:

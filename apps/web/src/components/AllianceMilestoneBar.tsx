@@ -192,14 +192,14 @@ export function AllianceMilestoneBar({
         <div className="flex items-center gap-3 flex-wrap text-[9px] text-slate-500 dark:text-slate-400 pt-0.5">
           <span className="inline-flex items-center gap-1">
             <span
-              className="w-2.5 h-2.5 rounded-sm inline-block opacity-60"
+              className="w-2.5 h-2.5 rounded-sm inline-block opacity-80"
               style={{ backgroundColor: alliance.color_hex }}
             />
             {isUz ? "A'zo davlat" : "Member"}
           </span>
           <span className="inline-flex items-center gap-1">
             <span
-              className="w-2.5 h-2.5 rounded-sm inline-block ring-1 ring-slate-900 dark:ring-white"
+              className="w-2.5 h-2.5 rounded-sm inline-block ring-2 ring-yellow-400"
               style={{ backgroundColor: alliance.color_hex }}
             />
             {isUz ? "Shu yili qo'shilgan" : "Joined this year"}

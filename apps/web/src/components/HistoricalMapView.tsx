@@ -187,20 +187,30 @@ function buildAlliancesGeoJson(
   worldMap: Map<string, GeoJSON.Feature> | null,
   currentYear: number,
   selectedAllianceId: string | null
-): GeoJSON.FeatureCollection {
+): {
+  polygons: GeoJSON.FeatureCollection;
+  labels: GeoJSON.FeatureCollection;
+} {
   if (!alliances || alliances.length === 0 || !worldMap) {
-    return { type: "FeatureCollection", features: [] };
+    return {
+      polygons: { type: "FeatureCollection", features: [] },
+      labels: { type: "FeatureCollection", features: [] },
+    };
   }
 
   const targets = selectedAllianceId
     ? alliances.filter((a) => a.id === selectedAllianceId)
     : alliances.filter(
         (a) =>
+          a.category === "military" &&
           a.founded_year <= currentYear &&
           currentYear <= (a.dissolved_year ?? 2026)
       );
 
   const features: GeoJSON.Feature[] = [];
+  const labelFeatures: GeoJSON.Feature[] = [];
+  const labeledIsos = new Set<string>();
+
   for (const al of targets) {
     const byIso = new Map<string, typeof al.members>();
     for (const mem of al.members) {
@@ -242,6 +252,7 @@ function buildAlliancesGeoJson(
 
       if (!chosen) continue;
 
+      const countryNameUz = String(country.properties?.name_uz || iso);
       features.push({
         type: "Feature",
         properties: {
@@ -254,7 +265,7 @@ function buildAlliancesGeoJson(
           hq_en: al.hq_en,
           color_hex: al.color_hex,
           iso,
-          country_name_uz: String(country.properties?.name_uz || iso),
+          country_name_uz: countryNameUz,
           joined: chosen.joined,
           left: chosen.left ?? "",
           role: chosen.role,
@@ -262,10 +273,31 @@ function buildAlliancesGeoJson(
         },
         geometry: country.geometry,
       });
+
+      if (!labeledIsos.has(iso)) {
+        const cLng = Number(country.properties?.lng);
+        const cLat = Number(country.properties?.lat);
+        if (Number.isFinite(cLng) && Number.isFinite(cLat)) {
+          labeledIsos.add(iso);
+          labelFeatures.push({
+            type: "Feature",
+            properties: {
+              iso,
+              country_name_uz: countryNameUz,
+              status,
+              area_sq_km: Number(country.properties?.area_sq_km || 0),
+            },
+            geometry: { type: "Point", coordinates: [cLng, cLat] },
+          });
+        }
+      }
     }
   }
 
-  return { type: "FeatureCollection", features };
+  return {
+    polygons: { type: "FeatureCollection", features },
+    labels: { type: "FeatureCollection", features: labelFeatures },
+  };
 }
 
 export function HistoricalMapView({
@@ -439,6 +471,7 @@ export function HistoricalMapView({
       });
       map.addSource("spatial-diff", { type: "geojson", data: diffRef.current || emptyFc });
       map.addSource("alliances", { type: "geojson", data: emptyFc });
+      map.addSource("alliance-labels", { type: "geojson", data: emptyFc });
       map.addSource("research-notes", { type: "geojson", data: emptyFc });
       map.addSource("admin-draw", { type: "geojson", data: emptyFc });
 
@@ -569,7 +602,7 @@ export function HistoricalMapView({
         },
       });
 
-      // Alliances & International Blocs (exact world country polygons)
+      // Alliances & International Blocs (uniform member fill + crisp country borders + gold wave highlight)
       map.addLayer({
         id: "alliances-fill",
         type: "fill",
@@ -584,13 +617,11 @@ export function HistoricalMapView({
           "fill-opacity": [
             "match",
             ["get", "status"],
-            "new_wave",
-            0.62,
             "observer",
-            0.24,
+            0.22,
             "exited",
-            0.12,
-            0.44,
+            0.06,
+            0.78,
           ],
         },
       });
@@ -598,16 +629,22 @@ export function HistoricalMapView({
         id: "alliances-outline",
         type: "line",
         source: "alliances",
-        filter: ["in", ["get", "status"], ["literal", ["founder", "member", "new_wave"]]],
+        filter: ["in", ["get", "status"], ["literal", ["founder", "member"]]],
         paint: {
-          "line-color": ["get", "color_hex"],
-          "line-width": [
-            "case",
-            ["==", ["get", "status"], "new_wave"],
-            2.8,
-            1.5,
-          ],
-          "line-opacity": 0.9,
+          "line-color": "#ffffff",
+          "line-width": 1.1,
+          "line-opacity": 0.75,
+        },
+      });
+      map.addLayer({
+        id: "alliances-new-wave-outline",
+        type: "line",
+        source: "alliances",
+        filter: ["==", ["get", "status"], "new_wave"],
+        paint: {
+          "line-color": "#facc15",
+          "line-width": 2.8,
+          "line-opacity": 0.98,
         },
       });
       map.addLayer({
@@ -619,11 +656,11 @@ export function HistoricalMapView({
           "line-color": [
             "case",
             ["==", ["get", "status"], "exited"],
-            "#ef4444",
+            "#dc2626",
             ["get", "color_hex"],
           ],
           "line-width": 1.8,
-          "line-dasharray": [3.5, 2.5],
+          "line-dasharray": [4, 2.5],
           "line-opacity": 0.9,
         },
       });
@@ -863,6 +900,38 @@ export function HistoricalMapView({
           "text-color": "#1e293b",
           "text-halo-color": "#f8fafc",
           "text-halo-width": 2.0,
+          "text-halo-blur": 0.3,
+        },
+      });
+
+      // 6c. Alliance Member Country Labels
+      map.addLayer({
+        id: "alliance-labels",
+        type: "symbol",
+        source: "alliance-labels",
+        layout: {
+          "text-field": ["get", "country_name_uz"],
+          "text-font": ["Open Sans Regular"],
+          "text-size": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            2,
+            9.5,
+            4,
+            12,
+            7,
+            14.5,
+          ],
+          "symbol-sort-key": ["-", 0, ["get", "area_sq_km"]],
+          "text-max-width": 9,
+          "text-padding": 3,
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "#ffffff",
+          "text-halo-color": "#0f172a",
+          "text-halo-width": 1.8,
           "text-halo-blur": 0.3,
         },
       });
@@ -1274,6 +1343,13 @@ export function HistoricalMapView({
       );
       map.setPaintProperty("military-battle-labels", "text-halo-color", p.labelHalo);
     }
+    if (map.getLayer("alliances-outline")) {
+      map.setPaintProperty(
+        "alliances-outline",
+        "line-color",
+        activeTheme === "light" ? "#ffffff" : "#0f172a"
+      );
+    }
     if (map.getLayer("polities-vassal-border")) {
       map.setPaintProperty("polities-vassal-border", "line-color", [
         "case",
@@ -1293,12 +1369,12 @@ export function HistoricalMapView({
   const applyFiltersAndVisibility = (map: maplibregl.Map) => {
     const cur = latestStateRef.current;
     const curDiff = diffRef.current;
-    const showPolities = cur.activeLayers.includes("polities") && !curDiff;
+    const showAlliances = cur.activeLayers.includes("alliances") && !curDiff;
+    const showPolities = cur.activeLayers.includes("polities") && !curDiff && !showAlliances;
     const showMilitary = cur.activeLayers.includes("military");
     const showTrade = cur.activeLayers.includes("trade");
     const showDemo = cur.activeLayers.includes("demographics");
     const showCulture = cur.activeLayers.includes("culture");
-    const showAlliances = cur.activeLayers.includes("alliances") && !curDiff;
     const cFilter: CultureFilter = cur.cultureFilter || "all";
 
     if (
@@ -1324,31 +1400,37 @@ export function HistoricalMapView({
 
     setVis("alliances-fill", showAlliances);
     setVis("alliances-outline", showAlliances);
+    setVis("alliances-new-wave-outline", showAlliances);
     setVis("alliances-dashed", showAlliances);
+    setVis("alliance-labels", showAlliances);
 
     if (showAlliances && bundleRef.current?.alliances) {
       const currentYear = jdnToDate(cur.jdn).year;
       if (cachedWorldCountries) {
-        (map.getSource("alliances") as GeoJSONSource | undefined)?.setData(
-          buildAlliancesGeoJson(
-            bundleRef.current.alliances,
-            cachedWorldCountries,
-            currentYear,
-            cur.selectedAllianceId
-          )
+        const built = buildAlliancesGeoJson(
+          bundleRef.current.alliances,
+          cachedWorldCountries,
+          currentYear,
+          cur.selectedAllianceId
         );
+        (map.getSource("alliances") as GeoJSONSource | undefined)?.setData(built.polygons);
+        (map.getSource("alliance-labels") as GeoJSONSource | undefined)?.setData(built.labels);
       } else {
         void loadWorldCountries().then((worldMap) => {
           if (!readyRef.current || !mapRef.current) return;
           const latest = latestStateRef.current;
           const yr = jdnToDate(latest.jdn).year;
+          const built = buildAlliancesGeoJson(
+            bundleRef.current?.alliances,
+            worldMap,
+            yr,
+            latest.selectedAllianceId
+          );
           (mapRef.current.getSource("alliances") as GeoJSONSource | undefined)?.setData(
-            buildAlliancesGeoJson(
-              bundleRef.current?.alliances,
-              worldMap,
-              yr,
-              latest.selectedAllianceId
-            )
+            built.polygons
+          );
+          (mapRef.current.getSource("alliance-labels") as GeoJSONSource | undefined)?.setData(
+            built.labels
           );
         });
       }

@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Pause, Play } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crown, Lock, Pause, Play } from "lucide-react";
+import { DEMO_MAX_YEAR, DEMO_MIN_YEAR, isYearAllowedInDemo } from "@/lib/demoConfig";
 import {
   dateToJdn,
   formatJdnLabel,
@@ -26,6 +29,8 @@ const SHORT_EPOCH_LABELS: Record<string, { uz: string; en: string }> = {
 
 export function TimelineScrubber() {
   const {
+    token,
+    user,
     lang,
     primaryJdn,
     compareJdn,
@@ -35,6 +40,9 @@ export function TimelineScrubber() {
     setCompareJdn,
     setDatePrecision,
   } = useAtlasStore();
+
+  const router = useRouter();
+  const isGuest = !token || !user;
 
   const [playing, setPlaying] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -47,20 +55,32 @@ export function TimelineScrubber() {
     editingTarget === "compare" && compareMode !== "none" ? compareJdn : primaryJdn;
   const activeParts = jdnToDate(activeJdn);
 
-  const applyStep = (dir: 1 | -1) => {
+  const applyStep = (dir: 1 | -1, fromPlay = false) => {
     const targetJdn =
       editingTarget === "compare" && compareMode !== "none" ? compareJdn : primaryJdn;
     const setter =
       editingTarget === "compare" && compareMode !== "none" ? setCompareJdn : setPrimaryJdn;
 
     if (stepUnit === "1d") {
+      const nextJdn = targetJdn + dir;
+      if (isGuest && !isYearAllowedInDemo(jdnToDate(nextJdn).year)) {
+        if (fromPlay) setPlaying(false);
+        else router.push("/pro?feature=timeline");
+        return;
+      }
       setDatePrecision("day");
-      setter(targetJdn + dir);
+      setter(nextJdn);
       return;
     }
     if (stepUnit === "1m") {
+      const nextJdn = targetJdn + dir * 30;
+      if (isGuest && !isYearAllowedInDemo(jdnToDate(nextJdn).year)) {
+        if (fromPlay) setPlaying(false);
+        else router.push("/pro?feature=timeline");
+        return;
+      }
       setDatePrecision("month");
-      setter(targetJdn + dir * 30);
+      setter(nextJdn);
       return;
     }
 
@@ -70,17 +90,26 @@ export function TimelineScrubber() {
     let nextYear = current.year + dir * deltaYears;
     if (nextYear === 0) nextYear = dir > 0 ? 1 : -1;
     nextYear = Math.max(MIN_HISTORICAL_YEAR, Math.min(MAX_HISTORICAL_YEAR, nextYear));
+    if (isGuest && !isYearAllowedInDemo(nextYear)) {
+      if (fromPlay) {
+        setPlaying(false);
+        setter(dateToJdn(dir > 0 ? DEMO_MAX_YEAR : DEMO_MIN_YEAR, current.month, current.day));
+      } else {
+        router.push("/pro?feature=timeline");
+      }
+      return;
+    }
     setter(dateToJdn(nextYear, current.month, current.day));
   };
 
   useEffect(() => {
     if (!playing) return;
     const timer = window.setInterval(() => {
-      applyStep(1);
+      applyStep(1, true);
     }, 350);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, primaryJdn, compareJdn, stepUnit, editingTarget, compareMode]);
+  }, [playing, primaryJdn, compareJdn, stepUnit, editingTarget, compareMode, isGuest]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -104,6 +133,10 @@ export function TimelineScrubber() {
 
   const handleSliderChange = (rawYear: number) => {
     const safeYear = normalizeHistoricalYear(rawYear);
+    if (isGuest && !isYearAllowedInDemo(safeYear)) {
+      router.push("/pro?feature=timeline");
+      return;
+    }
     const nextJdn = dateToJdn(safeYear, activeParts.month, activeParts.day);
     if (editingTarget === "compare" && compareMode !== "none") {
       setCompareJdn(nextJdn);
@@ -152,6 +185,15 @@ export function TimelineScrubber() {
                   B
                 </button>
               </div>
+            ) : isGuest ? (
+              <Link
+                href="/pro?feature=timeline"
+                className="text-[10px] font-bold text-amber-600 dark:text-amber-300 hover:underline flex items-center gap-1"
+                title="Bepul rejimda 1300–1750-yillar ochiq"
+              >
+                <Crown className="w-3 h-3 shrink-0" />
+                <span>1300–1750</span>
+              </Link>
             ) : (
               <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500 hidden sm:inline">
                 {lang === "uz" ? "−3000..2026" : "3000 BCE..2026"}
@@ -289,20 +331,39 @@ export function TimelineScrubber() {
                 const isCurrent =
                   activeParts.year >= ep.startYear && activeParts.year <= ep.endYear;
                 const shortLabel = SHORT_EPOCH_LABELS[ep.id];
+                const eraAllowed =
+                  !isGuest || !(ep.endYear < DEMO_MIN_YEAR || ep.startYear > DEMO_MAX_YEAR);
                 return (
                   <button
                     key={ep.id}
                     type="button"
-                    onClick={() =>
-                      handleSliderChange(Math.round((ep.startYear + ep.endYear) / 2))
-                    }
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${
+                    onClick={() => {
+                      if (!eraAllowed) {
+                        router.push("/pro?feature=timeline");
+                        return;
+                      }
+                      const targetYr = isGuest
+                        ? ep.id === "medieval"
+                          ? 1402
+                          : ep.id === "early_modern"
+                          ? 1620
+                          : Math.min(
+                              DEMO_MAX_YEAR,
+                              Math.max(DEMO_MIN_YEAR, Math.round((ep.startYear + ep.endYear) / 2))
+                            )
+                        : Math.round((ep.startYear + ep.endYear) / 2);
+                      handleSliderChange(targetYr);
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition inline-flex items-center gap-1 ${
                       isCurrent
                         ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+                        : !eraAllowed
+                        ? "bg-slate-100/60 dark:bg-slate-900/60 border-slate-300/60 dark:border-slate-800 text-slate-400 dark:text-slate-500 hover:border-amber-500/60"
                         : "bg-slate-100/80 dark:bg-slate-800/80 border-slate-300/80 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
                     }`}
                   >
-                    {shortLabel ? shortLabel[lang] : lang === "uz" ? ep.name_uz : ep.name_en}
+                    <span>{shortLabel ? shortLabel[lang] : lang === "uz" ? ep.name_uz : ep.name_en}</span>
+                    {!eraAllowed && <Lock className="w-2.5 h-2.5 text-amber-500" />}
                   </button>
                 );
               })}

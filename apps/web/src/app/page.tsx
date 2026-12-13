@@ -2,14 +2,18 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Bookmark,
   Columns2,
   Compass,
+  Crown,
   Gamepad2,
   GitCompare,
   Globe2,
   Layers,
+  Lock,
+  LogIn,
   LogOut,
   Map as MapIcon,
   Moon,
@@ -20,11 +24,13 @@ import {
 import { AdminCuratorModal } from "@/components/AdminCuratorModal";
 import { HistoricalMapView } from "@/components/HistoricalMapView";
 import { InspectorDrawer, type SpatialDiffResult } from "@/components/InspectorDrawer";
-import { LoginGate } from "@/components/LoginGate";
+import { LoginModal } from "@/components/LoginModal";
 import { TimelineScrubber } from "@/components/TimelineScrubber";
 import { WorkspaceModal, type SavedNote } from "@/components/WorkspaceModal";
 import { apiFetch, type AtlasBundle, type AuthUser } from "@/lib/api";
+import { isYearAllowedInDemo } from "@/lib/demoConfig";
 import { t } from "@/lib/i18n";
+import { dateToJdn, jdnToDate } from "@/lib/jdn";
 import {
   useAtlasStore,
   type CompareMode,
@@ -56,6 +62,7 @@ export default function ChronoAtlasApp() {
     setTheme,
     toggleTheme,
     setProjectionMode,
+    setPrimaryJdn,
     setCompareMode,
     toggleLayer,
     setSelectedPolitySlug,
@@ -65,7 +72,9 @@ export default function ChronoAtlasApp() {
     addAdminVertex,
   } = useAtlasStore();
 
+  const router = useRouter();
   const [authChecked, setAuthChecked] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
   const [bundle, setBundle] = useState<AtlasBundle | null>(null);
   const [notes, setNotes] = useState<SavedNote[]>([]);
   const [diffResult, setDiffResult] = useState<SpatialDiffResult | null>(null);
@@ -97,13 +106,18 @@ export default function ChronoAtlasApp() {
   }, [setAuth, setTheme]);
 
   const loadBundleAndNotes = useCallback(async () => {
-    if (!token) return;
-    const [bRes, nRes] = await Promise.all([
-      apiFetch<AtlasBundle>("/atlas/bundle", token),
-      apiFetch<{ notes: SavedNote[] }>("/workspace/notes", token),
-    ]);
-    setBundle(bRes);
-    setNotes(nRes.notes);
+    try {
+      const bRes = await apiFetch<AtlasBundle>("/atlas/bundle", token);
+      setBundle(bRes);
+      if (token) {
+        const nRes = await apiFetch<{ notes: SavedNote[] }>("/workspace/notes", token);
+        setNotes(nRes.notes);
+      } else {
+        setNotes([]);
+      }
+    } catch {
+      // keep existing bundle if transient fetch error occurs
+    }
   }, [token]);
 
   useEffect(() => {
@@ -148,16 +162,23 @@ export default function ChronoAtlasApp() {
     [pinNoteMode, adminDrawMode, setPendingNoteCoords, addAdminVertex]
   );
 
+  const isGuest = !token || !user;
+
+  useEffect(() => {
+    if (!authChecked || !isGuest) return;
+    if (compareMode !== "none") setCompareMode("none");
+    const yr = jdnToDate(primaryJdn).year;
+    if (!isYearAllowedInDemo(yr)) {
+      setPrimaryJdn(dateToJdn(1402, 7, 20));
+    }
+  }, [authChecked, isGuest, compareMode, primaryJdn, setCompareMode, setPrimaryJdn]);
+
   if (!authChecked) {
     return (
       <div className="h-screen w-screen bg-slate-100 dark:bg-slate-950 flex items-center justify-center text-slate-500 dark:text-slate-400 text-sm">
         ChronoAtlas yuklanmoqda...
       </div>
     );
-  }
-
-  if (!token || !user) {
-    return <LoginGate />;
   }
 
   const layerItems: {
@@ -186,9 +207,15 @@ export default function ChronoAtlasApp() {
             <Compass className="w-4 h-4" />
           </div>
           <span className="font-bold text-sm tracking-tight">{t(lang, "appTitle")}</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-semibold hidden md:inline">
-            {user.role.toUpperCase()}
-          </span>
+          {isGuest ? (
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40 font-bold">
+              DEMO
+            </span>
+          ) : (
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-semibold hidden md:inline">
+              {user.role.toUpperCase()}
+            </span>
+          )}
         </div>
 
         {/* Center Mode Switchers: 2D/3D Globe + Comparison Suite */}
@@ -230,21 +257,31 @@ export default function ChronoAtlasApp() {
                 { mode: "swipe", label: t(lang, "compareSwipe"), icon: SplitSquareHorizontal },
                 { mode: "diff", label: t(lang, "compareDiff"), icon: GitCompare },
               ] as { mode: CompareMode; label: string; icon: React.ElementType | null }[]
-            ).map(({ mode, label, icon: Icon }) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setCompareMode(mode)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
-                  compareMode === mode
-                    ? "bg-amber-600 text-white shadow-sm"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                }`}
-              >
-                {Icon && <Icon className="w-3.5 h-3.5" />}
-                <span>{label}</span>
-              </button>
-            ))}
+            ).map(({ mode, label, icon: Icon }) => {
+              const locked = isGuest && mode !== "none";
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => {
+                    if (locked) {
+                      router.push("/pro?feature=compare");
+                      return;
+                    }
+                    setCompareMode(mode);
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                    compareMode === mode
+                      ? "bg-amber-600 text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  {Icon && <Icon className="w-3.5 h-3.5" />}
+                  <span>{label}</span>
+                  {locked && <Lock className="w-2.5 h-2.5 text-amber-500" />}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -260,14 +297,21 @@ export default function ChronoAtlasApp() {
 
           <button
             type="button"
-            onClick={() => setWorkspaceOpen(true)}
+            onClick={() => {
+              if (isGuest) {
+                router.push("/pro?feature=workspace");
+                return;
+              }
+              setWorkspaceOpen(true);
+            }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 transition"
           >
             <Bookmark className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
             <span>{t(lang, "workspaceBtn")}</span>
+            {isGuest && <Lock className="w-3 h-3 text-amber-500" />}
           </button>
 
-          {(user.role === "admin" || user.role === "curator") && (
+          {!isGuest && (user.role === "admin" || user.role === "curator") && (
             <button
               type="button"
               onClick={() => setAdminOpen(true)}
@@ -324,14 +368,34 @@ export default function ChronoAtlasApp() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={logout}
-            title={t(lang, "logout")}
-            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 hover:bg-red-100 dark:hover:bg-red-950/60 text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-300 border border-slate-300 dark:border-slate-800"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          {isGuest ? (
+            <>
+              <Link
+                href="/pro"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-xs font-bold text-amber-700 dark:text-amber-300 transition"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>Pro</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setLoginOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white shadow-sm transition"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>{lang === "uz" ? "Kirish" : "Sign In"}</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={logout}
+              title={t(lang, "logout")}
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 hover:bg-red-100 dark:hover:bg-red-950/60 text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-300 border border-slate-300 dark:border-slate-800"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -570,20 +634,26 @@ export default function ChronoAtlasApp() {
       </div>
 
       {/* Researcher Workspace & Export Modal */}
-      <WorkspaceModal
-        open={workspaceOpen}
-        onClose={() => setWorkspaceOpen(false)}
-        bundle={bundle}
-        notes={notes}
-        onRefreshNotes={loadBundleAndNotes}
-      />
+      {!isGuest && (
+        <WorkspaceModal
+          open={workspaceOpen}
+          onClose={() => setWorkspaceOpen(false)}
+          bundle={bundle}
+          notes={notes}
+          onRefreshNotes={loadBundleAndNotes}
+        />
+      )}
 
       {/* Closed Admin GIS Curator Modal */}
-      <AdminCuratorModal
-        open={adminOpen}
-        onClose={() => setAdminOpen(false)}
-        onAtlasUpdated={loadBundleAndNotes}
-      />
+      {!isGuest && (
+        <AdminCuratorModal
+          open={adminOpen}
+          onClose={() => setAdminOpen(false)}
+          onAtlasUpdated={loadBundleAndNotes}
+        />
+      )}
+
+      <LoginModal open={loginOpen} onClose={() => setLoginOpen(false)} />
     </div>
   );
 }

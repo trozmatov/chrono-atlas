@@ -22,8 +22,11 @@ from app.core.security import (
     create_access_token,
     decode_access_token,
     get_current_user,
+    get_optional_user,
     require_admin_or_curator,
 )
+
+DEMO_ALLOWED_CHUNKS = {"epoch_6", "epoch_7"}
 from app.schemas import (
     BookmarkCreateRequest,
     FeedbackCreateRequest,
@@ -103,17 +106,24 @@ def get_me(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
 
 
 @app.get("/api/atlas/bundle")
-def get_atlas_bundle(_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    """Return protected temporal GeoJSON layers, 1551 polities metadata, and initial epoch chunk."""
-    return store.get_geojson_bundle()
+def get_atlas_bundle(
+    _user: Optional[dict[str, Any]] = Depends(get_optional_user),
+) -> dict[str, Any]:
+    """Return temporal GeoJSON layers, 1551 polities metadata, and initial 1300-1500 epoch chunk."""
+    return store.get_geojson_bundle(initial_chunk="epoch_6")
 
 
 @app.get("/api/atlas/epochs/{chunk_id}")
 def get_epoch_chunk(
     chunk_id: str,
-    _user: dict[str, Any] = Depends(get_current_user),
+    user: Optional[dict[str, Any]] = Depends(get_optional_user),
 ) -> dict[str, Any]:
-    """Return protected Cliopatria territories & labels for a chronological epoch chunk."""
+    """Return Cliopatria territories & labels for an epoch chunk (1300-1750 open in demo mode)."""
+    if user is None and chunk_id not in DEMO_ALLOWED_CHUNKS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Pro obuna talab qilinadi (Bepul rejimda faqat 1300–1750-yillar ochiq).",
+        )
     try:
         return store.get_epoch_chunk(chunk_id)
     except FileNotFoundError as exc:
@@ -124,7 +134,7 @@ def get_epoch_chunk(
 def get_polity_details(
     slug: str,
     jdn: int = Query(..., description="Current Julian Day Number"),
-    _user: dict[str, Any] = Depends(get_current_user),
+    _user: Optional[dict[str, Any]] = Depends(get_optional_user),
 ) -> dict[str, Any]:
     result = store.get_polity_inspector(slug, jdn)
     if not result:
@@ -144,7 +154,7 @@ def get_polity_details(
 @app.get("/api/atlas/polities/{slug}/rulers")
 def get_polity_rulers(
     slug: str,
-    _user: dict[str, Any] = Depends(get_current_user),
+    _user: Optional[dict[str, Any]] = Depends(get_optional_user),
 ) -> dict[str, Any]:
     """Chronological sequence of rulers (curated catalog, cached Wikidata fallback)."""
     return store.get_polity_rulers(slug)

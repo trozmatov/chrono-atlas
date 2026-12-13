@@ -63,6 +63,17 @@ def get_current_user(
     return decode_access_token(credentials.credentials)
 
 
+def get_optional_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+) -> Optional[dict[str, Any]]:
+    if credentials is None or not credentials.credentials:
+        return None
+    try:
+        return decode_access_token(credentials.credentials)
+    except HTTPException:
+        return None
+
+
 def require_admin_or_curator(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     if user.get("role") not in ("admin", "curator"):
         raise HTTPException(

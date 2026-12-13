@@ -627,6 +627,42 @@ def test_assignment_pause_early_finish_and_auto_abandon() -> None:
     assert client.delete(f"/api/quiz/assignments/{aid}", headers=auth_headers).status_code == 200
 
 
+def test_guest_demo_access_control() -> None:
+    """Verify guest/demo users can read 1300-1750 Atlas chunks & rulers, but are blocked from locked epochs & Pro/write routes."""
+    client = TestClient(app)
+
+    assert client.get("/api/atlas/bundle").status_code == 200
+    assert client.get("/api/atlas/epochs/epoch_6").status_code == 200
+    assert client.get("/api/atlas/epochs/epoch_7").status_code == 200
+    assert client.get("/api/atlas/epochs/epoch_0").status_code == 403
+    assert client.get("/api/atlas/epochs/epoch_9").status_code == 403
+    assert client.get("/api/atlas/polities/timurid-empire/rulers").status_code == 200
+
+    assert client.get("/api/workspace/notes").status_code == 401
+    assert (
+        client.post(
+            "/api/quiz/rooms",
+            json={"region_id": "uzbekistan", "subregion_id": "all", "question_count": 5, "time_limit": 20},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/quiz/assignments",
+            json={
+                "title": "Blocked",
+                "region_id": "uzbekistan",
+                "subregion_id": "all",
+                "answer_mode": "markers",
+                "question_count": 5,
+                "time_limit": 20,
+                "max_attempts": 1,
+            },
+        ).status_code
+        == 401
+    )
+
+
 if __name__ == "__main__":
     test_catalog_integrity()
     test_distractor_variety()
@@ -634,4 +670,5 @@ if __name__ == "__main__":
     test_http_fallback_and_mixed_room()
     test_assignments_lifecycle()
     test_assignment_pause_early_finish_and_auto_abandon()
+    test_guest_demo_access_control()
     print("ALL QUIZ & WEBSOCKET TESTS PASSED!")

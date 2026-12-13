@@ -2,14 +2,18 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ClipboardList,
   Clock,
   Compass,
+  Crown,
   Gamepad2,
   Globe2,
   History,
+  Lock,
+  LogIn,
   MapPin,
   MousePointerClick,
   Swords,
@@ -17,11 +21,15 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { LoginGate } from "@/components/LoginGate";
+import { LoginModal } from "@/components/LoginModal";
 import { AssignmentsManager } from "@/components/quiz/AssignmentsManager";
 import { DuelArena } from "@/components/quiz/DuelArena";
 import { KahootHost } from "@/components/quiz/KahootHost";
 import { apiFetch, type AuthUser } from "@/lib/api";
+import {
+  DEMO_ALLOWED_QUIZ_REGIONS,
+  DEMO_QUIZ_QUESTION_LIMIT,
+} from "@/lib/demoConfig";
 import type {
   AssignmentAnswerMode,
   QuizAssignmentSummary,
@@ -57,7 +65,9 @@ function shuffle<T>(arr: T[]): T[] {
 
 export default function QuizLobbyPage() {
   const { token, user, setAuth } = useAtlasStore();
+  const router = useRouter();
   const [authChecked, setAuthChecked] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
 
   const [catalog, setCatalog] = useState<QuizCatalog | null>(null);
   const [records, setRecords] = useState<Record<string, QuizRecordEntry>>({});
@@ -129,13 +139,21 @@ export default function QuizLobbyPage() {
     }
   };
 
+  const isGuest = !token || !user;
+
   useEffect(() => {
-    if (!token) return;
     fetch("/quiz/catalog.json")
       .then((r) => r.json())
       .then((cat: QuizCatalog) => setCatalog(cat))
       .catch(() => {});
+  }, []);
 
+  useEffect(() => {
+    if (!token) {
+      setRecords({});
+      setAssignments([]);
+      return;
+    }
     apiFetch<{ records: Record<string, QuizRecordEntry> }>("/quiz/records", token)
       .then((res) => setRecords(res.records || {}))
       .catch(() => {});
@@ -153,10 +171,19 @@ export default function QuizLobbyPage() {
   };
 
   const openRegionModal = (reg: QuizRegionDef) => {
+    if (isGuest && !DEMO_ALLOWED_QUIZ_REGIONS.includes(reg.id)) {
+      router.push("/pro?feature=quiz_regions");
+      return;
+    }
     setSelectedRegion(reg);
     const defaultSub = reg.subregions[0]?.id || "all";
     setSubregionId(defaultSub);
-    setQuestionCount(reg.id === "uzbekistan" ? 10 : reg.question_presets[0] || 10);
+    if (isGuest) {
+      setMode("duel");
+      setQuestionCount(DEMO_QUIZ_QUESTION_LIMIT);
+    } else {
+      setQuestionCount(reg.id === "uzbekistan" ? 10 : reg.question_presets[0] || 10);
+    }
     setAssignTitle(`${reg.name_uz} — Topshiriq`);
     setStartError(null);
   };
@@ -183,10 +210,12 @@ export default function QuizLobbyPage() {
         return true;
       });
 
-      const picked = shuffle(pool).slice(
-        0,
-        qCount === 0 ? pool.length : Math.min(qCount, pool.length)
-      );
+      const effectiveCount = isGuest
+        ? Math.min(DEMO_QUIZ_QUESTION_LIMIT, pool.length)
+        : qCount === 0
+        ? pool.length
+        : Math.min(qCount, pool.length);
+      const picked = shuffle(pool).slice(0, effectiveCount);
       if (picked.length === 0) {
         throw new Error("Tanlangan hududda savollar topilmadi.");
       }
@@ -298,10 +327,6 @@ export default function QuizLobbyPage() {
     );
   }
 
-  if (!token || !user) {
-    return <LoginGate />;
-  }
-
   if (activeDuel) {
     return (
       <DuelArena
@@ -396,37 +421,66 @@ export default function QuizLobbyPage() {
             <button
               type="button"
               onClick={() => {
+                if (isGuest) {
+                  router.push("/pro?feature=assignments");
+                  return;
+                }
                 setMainTab("assignments");
                 void refreshAssignments();
               }}
               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
-                mainTab === "assignments"
+                mainTab === "assignments" && !isGuest
                   ? "bg-emerald-600 text-white"
                   : "text-slate-400 hover:text-white"
               }`}
             >
               <ClipboardList className="w-3.5 h-3.5" />
-              <span>Mening Topshiriqlarim ({assignments.length})</span>
+              <span>
+                {isGuest
+                  ? "Topshiriqlar"
+                  : `Mening Topshiriqlarim (${assignments.length})`}
+              </span>
+              {isGuest && <Lock className="w-3 h-3 text-amber-400" />}
             </button>
           </div>
 
           <Link
             href="/play"
             target="_blank"
-            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-emerald-300"
+            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-emerald-300"
           >
             O&apos;quvchi sahifasi (/play) ↗
           </Link>
+
+          {isGuest && (
+            <>
+              <Link
+                href="/pro"
+                className="flex items-center gap-1 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-xs font-bold text-amber-300 transition"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>Pro versiya</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setLoginOpen(true)}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white shadow transition"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Kirish</span>
+              </button>
+            </>
+          )}
         </div>
       </header>
 
       {/* Main Content: 9 Regions Grid OR Assignments Manager */}
       <main
         className={`flex-1 w-full mx-auto p-5 sm:p-7 ${
-          mainTab === "assignments" ? "max-w-[1440px]" : "max-w-7xl"
+          mainTab === "assignments" && !isGuest ? "max-w-[1440px]" : "max-w-7xl"
         }`}
       >
-        {mainTab === "assignments" ? (
+        {mainTab === "assignments" && token ? (
           <AssignmentsManager
             token={token}
             assignments={assignments}
@@ -459,20 +513,34 @@ export default function QuizLobbyPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {catalog.regions.map((reg) => {
                   const rec = records[reg.id];
+                  const regionLocked =
+                    isGuest && !DEMO_ALLOWED_QUIZ_REGIONS.includes(reg.id);
                   return (
                     <button
                       key={reg.id}
                       type="button"
                       onClick={() => openRegionModal(reg)}
-                      className="group text-left bg-slate-900/90 hover:bg-slate-900 border-2 border-slate-800 hover:border-indigo-500/80 rounded-3xl p-6 transition-all shadow-lg hover:shadow-indigo-500/10 flex flex-col justify-between gap-4"
+                      className={`group text-left rounded-3xl p-6 transition-all shadow-lg flex flex-col justify-between gap-4 border-2 ${
+                        regionLocked
+                          ? "bg-slate-900/50 border-slate-800/80 hover:border-amber-500/50 opacity-85"
+                          : "bg-slate-900/90 hover:bg-slate-900 border-slate-800 hover:border-indigo-500/80 hover:shadow-indigo-500/10"
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="w-14 h-14 rounded-2xl bg-slate-950 border border-slate-800 group-hover:border-indigo-500/40 flex items-center justify-center shrink-0 transition">
                           <RegionBadgeIcon icon={reg.icon} />
                         </div>
-                        <span className="px-3 py-1 rounded-full bg-slate-950 border border-slate-800 text-xs font-bold text-slate-300">
-                          {reg.count} ta hudud
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {regionLocked && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-[11px] font-bold text-amber-300">
+                              <Lock className="w-3 h-3" />
+                              Pro
+                            </span>
+                          )}
+                          <span className="px-3 py-1 rounded-full bg-slate-950 border border-slate-800 text-xs font-bold text-slate-300">
+                            {reg.count} ta hudud
+                          </span>
+                        </div>
                       </div>
 
                       <div>
@@ -485,14 +553,32 @@ export default function QuizLobbyPage() {
                       </div>
 
                       <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                        <span className="flex items-center gap-1.5 text-amber-300 font-bold">
-                          <Trophy className="w-4 h-4 text-amber-400" />
-                          {rec
-                            ? `Rekord: ${rec.best_score} ball (${rec.best_player_name})`
-                            : "1v1 Rekord: Hali yo'q"}
-                        </span>
-                        <span className="text-indigo-400 font-bold group-hover:translate-x-0.5 transition">
-                          Boshlash →
+                        {isGuest ? (
+                          regionLocked ? (
+                            <span className="flex items-center gap-1.5 text-amber-300/90 font-semibold">
+                              <Crown className="w-3.5 h-3.5 text-amber-400" />
+                              Pro versiyada ochiq
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-1.5 text-emerald-300 font-bold">
+                              <Swords className="w-3.5 h-3.5" />
+                              Bepul sinov • 1v1 (5 savol)
+                            </span>
+                          )
+                        ) : (
+                          <span className="flex items-center gap-1.5 text-amber-300 font-bold">
+                            <Trophy className="w-4 h-4 text-amber-400" />
+                            {rec
+                              ? `Rekord: ${rec.best_score} ball (${rec.best_player_name})`
+                              : "1v1 Rekord: Hali yo'q"}
+                          </span>
+                        )}
+                        <span
+                          className={`font-bold group-hover:translate-x-0.5 transition ${
+                            regionLocked ? "text-amber-300" : "text-indigo-400"
+                          }`}
+                        >
+                          {regionLocked ? "Pro →" : "Boshlash →"}
                         </span>
                       </div>
                     </button>
@@ -556,14 +642,28 @@ export default function QuizLobbyPage() {
 
                   <button
                     type="button"
-                    onClick={() => setMode("kahoot")}
-                    className={`p-3.5 rounded-2xl border-2 text-left transition ${
-                      mode === "kahoot"
+                    onClick={() => {
+                      if (isGuest) {
+                        router.push("/pro?feature=kahoot");
+                        return;
+                      }
+                      setMode("kahoot");
+                    }}
+                    className={`p-3.5 rounded-2xl border-2 text-left transition relative ${
+                      mode === "kahoot" && !isGuest
                         ? "bg-indigo-600/15 border-indigo-500 text-white"
                         : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
                     }`}
                   >
-                    <Users className="w-5 h-5 text-indigo-400 mb-1.5" />
+                    <div className="flex items-center justify-between mb-1.5">
+                      <Users className="w-5 h-5 text-indigo-400" />
+                      {isGuest && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-bold text-amber-300">
+                          <Lock className="w-2.5 h-2.5" />
+                          Pro
+                        </span>
+                      )}
+                    </div>
                     <div className="font-bold text-sm">Jonli Kahoot</div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
                       Sinfda PIN-kod bilan real vaqtda
@@ -572,14 +672,28 @@ export default function QuizLobbyPage() {
 
                   <button
                     type="button"
-                    onClick={() => setMode("assignment")}
-                    className={`p-3.5 rounded-2xl border-2 text-left transition ${
-                      mode === "assignment"
+                    onClick={() => {
+                      if (isGuest) {
+                        router.push("/pro?feature=assignments");
+                        return;
+                      }
+                      setMode("assignment");
+                    }}
+                    className={`p-3.5 rounded-2xl border-2 text-left transition relative ${
+                      mode === "assignment" && !isGuest
                         ? "bg-emerald-600/15 border-emerald-500 text-white"
                         : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
                     }`}
                   >
-                    <ClipboardList className="w-5 h-5 text-emerald-400 mb-1.5" />
+                    <div className="flex items-center justify-between mb-1.5">
+                      <ClipboardList className="w-5 h-5 text-emerald-400" />
+                      {isGuest && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-bold text-amber-300">
+                          <Lock className="w-2.5 h-2.5" />
+                          Pro
+                        </span>
+                      )}
+                    </div>
                     <div className="font-bold text-sm">Topshiriq (Link)</div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
                       Uyga vazifa — link orqali yechiladi
@@ -619,20 +733,46 @@ export default function QuizLobbyPage() {
                   {selectedRegion.subregions.length > 1 ? "3." : "2."} Savollar soni
                 </label>
                 <div className="flex flex-wrap gap-2">
-                  {[...selectedRegion.question_presets, 0].map((cnt) => (
-                    <button
-                      key={cnt}
-                      type="button"
-                      onClick={() => setQuestionCount(cnt)}
-                      className={`px-4 py-2 rounded-xl text-sm font-bold border transition ${
-                        questionCount === cnt
-                          ? "bg-emerald-600 border-emerald-500 text-white"
-                          : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600"
-                      }`}
-                    >
-                      {cnt === 0 ? "Barchasi" : `${cnt} ta`}
-                    </button>
-                  ))}
+                  {(isGuest
+                    ? [
+                        ...Array.from(
+                          new Set([DEMO_QUIZ_QUESTION_LIMIT, ...selectedRegion.question_presets])
+                        ).sort((a, b) => a - b),
+                        0,
+                      ]
+                    : [...selectedRegion.question_presets, 0]
+                  ).map((cnt) => {
+                    const countLocked = isGuest && cnt !== DEMO_QUIZ_QUESTION_LIMIT;
+                    return (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => {
+                          if (countLocked) {
+                            router.push("/pro?feature=quiz_duel");
+                            return;
+                          }
+                          setQuestionCount(cnt);
+                        }}
+                        className={`px-4 py-2 rounded-xl text-sm font-bold border transition inline-flex items-center gap-1.5 ${
+                          questionCount === cnt && !countLocked
+                            ? "bg-emerald-600 border-emerald-500 text-white"
+                            : countLocked
+                            ? "bg-slate-950/70 border-slate-800 text-slate-500 hover:border-amber-500/50"
+                            : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600"
+                        }`}
+                      >
+                        <span>
+                          {cnt === 0
+                            ? "Barchasi"
+                            : isGuest && cnt === DEMO_QUIZ_QUESTION_LIMIT
+                            ? `${cnt} ta (Demo)`
+                            : `${cnt} ta`}
+                        </span>
+                        {countLocked && <Lock className="w-3 h-3 text-amber-400" />}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -864,6 +1004,8 @@ export default function QuizLobbyPage() {
           </div>
         </div>
       )}
+
+      <LoginModal open={loginOpen} onClose={() => setLoginOpen(false)} />
     </div>
   );
 }

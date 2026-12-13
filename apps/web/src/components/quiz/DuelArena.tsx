@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowRight,
   CheckCircle2,
@@ -27,7 +28,7 @@ import { ConfettiOverlay } from "./ConfettiOverlay";
 import { QuizMapCanvas } from "./QuizMapCanvas";
 
 interface DuelArenaProps {
-  token: string;
+  token: string | null;
   region: QuizRegionDef;
   subregion: QuizSubregionDef;
   questions: QuizItemMeta[];
@@ -149,7 +150,7 @@ export function DuelArena({
         ? player1Name
         : player2Name;
 
-    if (topScore > 0) {
+    if (topScore > 0 && token) {
       apiFetch<{
         record: {
           region_id: string;
@@ -307,6 +308,15 @@ export function DuelArena({
               Boshqa hududni tanlash
             </button>
           </div>
+
+          {!token && (
+            <div className="pt-2 border-t border-slate-800 text-xs text-slate-400">
+              Demo rejimda rekordlar saqlanmaydi •{" "}
+              <Link href="/pro" className="text-amber-300 font-bold hover:underline">
+                Barcha hududlar va Kahoot uchun Pro versiya →
+              </Link>
+            </div>
+          )}
         </div>
       </div>
     );

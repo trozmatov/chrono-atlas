@@ -26,7 +26,7 @@ import { LoginModal } from "@/components/LoginModal";
 import { AssignmentsManager } from "@/components/quiz/AssignmentsManager";
 import { DuelArena } from "@/components/quiz/DuelArena";
 import { KahootHost } from "@/components/quiz/KahootHost";
-import { apiFetch, type AuthUser } from "@/lib/api";
+import { API_BASE, apiFetch, type AuthUser } from "@/lib/api";
 import {
   DEMO_ALLOWED_QUIZ_REGIONS,
   DEMO_QUIZ_QUESTION_LIMIT,
@@ -145,8 +145,12 @@ export default function QuizLobbyPage() {
   const isGuest = !token || !user;
 
   useEffect(() => {
-    fetch("/quiz/catalog.json")
-      .then((r) => r.json())
+    fetch(`${API_BASE}/quiz/catalog`)
+      .then((r) => {
+        if (!r.ok) throw new Error("catalog api failed");
+        return r.json();
+      })
+      .catch(() => fetch("/quiz/catalog.json").then((r) => r.json()))
       .then((cat: QuizCatalog) => setCatalog(cat))
       .catch(() => {});
   }, []);

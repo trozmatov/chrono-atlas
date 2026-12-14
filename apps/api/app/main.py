@@ -442,6 +442,11 @@ async def quiz_http_send_reaction(pin: str, req: QuizHttpReactionRequest) -> dic
     return {"ok": True}
 
 
+@app.get("/api/quiz/catalog")
+def get_quiz_catalog() -> dict[str, Any]:
+    return quiz_manager.get_catalog()
+
+
 # ---------------- Self-Paced Quiz Assignments (Link Mode) ----------------
 
 def _enrich_assignment_meta(assignment: dict[str, Any]) -> dict[str, Any]:

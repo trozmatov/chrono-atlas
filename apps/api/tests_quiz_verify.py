@@ -742,6 +742,10 @@ def test_guest_demo_access_control() -> None:
 
 def test_alliances_quiz_modes() -> None:
     client = TestClient(app)
+    cat_res = client.get("/api/quiz/catalog")
+    assert cat_res.status_code == 200
+    assert len(cat_res.json()["regions"]) == 10
+
     login_res = client.post(
         "/api/auth/login",
         json={"email": "admin@chronoatlas.org", "password": "ChronoAdmin2026!"},

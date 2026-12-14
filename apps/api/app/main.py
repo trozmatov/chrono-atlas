@@ -482,6 +482,8 @@ def _sanitize_assignment_question(q: dict[str, Any], answer_mode: str) -> dict[s
             for m in q.get("markers", [])
         ]
         payload["options"] = [m["letter"] for m in q.get("markers", [])]
+    elif item.get("distractor_ids"):
+        payload["candidate_ids"] = [m["item_id"] for m in q.get("markers", [])]
     return payload
 
 

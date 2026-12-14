@@ -24,7 +24,14 @@ import {
   XCircle,
 } from "lucide-react";
 import { API_BASE } from "@/lib/api";
-import { playCorrect, playTick, playVictory, playWrong } from "@/lib/quizAudio";
+import {
+  playCorrect,
+  playTick,
+  playVictory,
+  playWrong,
+  vibrateReveal,
+  vibrateTap,
+} from "@/lib/quizAudio";
 import {
   OPTION_STYLE,
   type AssignmentAnswerFeedback,
@@ -286,6 +293,9 @@ export default function StudentAssignmentPage() {
     timedOut?: boolean;
   }) => {
     if (!attempt || feedback || submittingAnswer) return;
+    if (!opts.timedOut) {
+      vibrateTap();
+    }
     setSubmittingAnswer(true);
     setAnswerError(null);
     if (opts.choice) setPickedChoice(opts.choice);
@@ -315,6 +325,7 @@ export default function StudentAssignmentPage() {
       if (nextState.feedback) {
         setFeedback(nextState.feedback);
         setBufferedNext(nextState);
+        vibrateReveal(Boolean(nextState.feedback.is_correct));
         if (nextState.feedback.is_correct) {
           playCorrect(soundRef.current);
         } else {
@@ -861,6 +872,9 @@ export default function StudentAssignmentPage() {
   const regionId = attempt.assignment.region_id;
   const subregionId = attempt.assignment.subregion_id;
   const activeBbox: [number, number, number, number] =
+    (regionId === "historical" || subregionId === "non_member_odd_one"
+      ? activeQuestion?.bbox
+      : undefined) ||
     attempt.assignment.bbox || [-180, -60, 180, 75];
   const options = activeQuestion?.options || ["A", "B", "C", "D"];
   const timerPct =
@@ -947,6 +961,8 @@ export default function StudentAssignmentPage() {
                 <span>
                   {isMarkersMode
                     ? "Xaritadan toping"
+                    : activeQuestion?.candidate_ids?.length
+                    ? "Ajratilgan 4 ta davlatdan a'zo BO'LMAGANINI bosing"
                     : "Xaritadan to'g'ri hudud ustiga bosing"}
                 </span>
               </div>
@@ -1045,6 +1061,7 @@ export default function StudentAssignmentPage() {
                     ? feedback.picked_item_id || null
                     : null
                 }
+                candidateIds={!isMarkersMode ? activeQuestion?.candidate_ids || null : null}
                 hoverable={!isMarkersMode && !feedback && !submittingAnswer}
                 compactMarkers={isMarkersMode}
                 skipWorldBasemap={regionId === "uzbekistan"}

@@ -44,8 +44,17 @@ def test_catalog_integrity() -> None:
     assert len(hist_items) >= 40, f"Expected >=40 historical items, got {len(hist_items)}"
 
     al_subregions = {s["id"]: s for s in regions["alliances"]["subregions"]}
-    assert len(al_subregions) == 17, f"Expected 17 alliance subregions, got {len(al_subregions)}"
-    for sub_id in ("mixed_riddles", "eu", "nato", "warsaw-pact", "ots", "sco", "brics"):
+    assert len(al_subregions) == 18, f"Expected 18 alliance subregions, got {len(al_subregions)}"
+    for sub_id in (
+        "mixed_riddles",
+        "non_member_odd_one",
+        "eu",
+        "nato",
+        "warsaw-pact",
+        "ots",
+        "sco",
+        "brics",
+    ):
         assert sub_id in al_subregions, f"Missing alliance subregion {sub_id}"
 
     riddle_items = [
@@ -55,6 +64,18 @@ def test_catalog_integrity() -> None:
     assert len({x["id"] for x in riddle_items}) == 30, "All 30 alliance riddles must use unique ISOs"
     for rit in riddle_items:
         assert rit.get("reveal_name_uz"), f"Missing reveal_name_uz for riddle {rit['id']}"
+
+    odd_items = [
+        x
+        for x in cat["items"]
+        if x["region"] == "alliances" and x["subregion"] == "non_member_odd_one"
+    ]
+    assert len(odd_items) == 24, f"Expected 24 odd-one items, got {len(odd_items)}"
+    assert len({x["id"] for x in odd_items}) == 24, "All 24 odd-one items must use unique ISOs"
+    for oit in odd_items:
+        dids = oit.get("distractor_ids") or []
+        assert len(dids) >= 3, f"Need >=3 alliance member distractors for {oit['id']}"
+        assert oit["id"] not in dids, f"Target {oit['id']} leaked into distractor_ids"
 
 
 def test_quiz_records_and_websocket_lifecycle() -> None:
@@ -817,6 +838,54 @@ def test_alliances_quiz_modes() -> None:
     _, _, qs = build_assignment_questions("alliances", "ots", 5)
     assert len(qs) == 5
     client.delete(f"/api/quiz/assignments/{created_a['id']}", headers=headers)
+
+    # 4. Non-member odd-one Kahoot room (3 real alliance members + 1 non-member target)
+    odd_room_res = client.post(
+        "/api/quiz/rooms",
+        headers=headers,
+        json={
+            "region_id": "alliances",
+            "subregion_id": "non_member_odd_one",
+            "question_count": 6,
+            "time_limit": 20,
+        },
+    )
+    assert odd_room_res.status_code == 200
+    odd_room = quiz_manager.get_room(odd_room_res.json()["pin"])
+    assert odd_room is not None
+    assert len(odd_room.questions) == 6
+    for q in odd_room.questions:
+        assert len({m["item_id"] for m in q.markers}) == 4
+        allowed_distractors = set(q.item["distractor_ids"])
+        other_ids = {m["item_id"] for m in q.markers if m["item_id"] != q.item["id"]}
+        assert len(other_ids) == 3
+        assert other_ids.issubset(allowed_distractors)
+
+    # 5. Non-member odd-one map_click Assignment emits candidate_ids without leaking answer
+    odd_assign_res = client.post(
+        "/api/quiz/assignments",
+        headers=headers,
+        json={
+            "title": "Istisno Test",
+            "region_id": "alliances",
+            "subregion_id": "non_member_odd_one",
+            "answer_mode": "map_click",
+            "question_count": 5,
+            "time_limit": 20,
+            "max_attempts": 1,
+        },
+    )
+    assert odd_assign_res.status_code == 200
+    odd_assign = odd_assign_res.json()["assignment"]
+    start_res = client.post(
+        f"/api/quiz/public/assignments/{odd_assign['code']}/start",
+        json={"student_name": "Aziza", "student_class": "10A"},
+    )
+    assert start_res.status_code == 200
+    q_payload = start_res.json()["question"]
+    assert "correct_item_id" not in q_payload
+    assert len(q_payload.get("candidate_ids") or []) == 4
+    client.delete(f"/api/quiz/assignments/{odd_assign['id']}", headers=headers)
 
 
 if __name__ == "__main__":

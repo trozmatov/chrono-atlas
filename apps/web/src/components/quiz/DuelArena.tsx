@@ -22,6 +22,7 @@ import {
   playWrong,
   startQuizMusic,
   stopQuizMusic,
+  vibrateReveal,
 } from "@/lib/quizAudio";
 import type { QuizItemMeta, QuizRegionDef, QuizSubregionDef } from "@/lib/quizTypes";
 import { ConfettiOverlay } from "./ConfettiOverlay";
@@ -76,6 +77,17 @@ export function DuelArena({
     }
     return s;
   }, [questions, p1Questions]);
+
+  const candidateMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const q of questions) {
+      if (q.distractor_ids && q.distractor_ids.length >= 3) {
+        const picked = shuffleArray(q.distractor_ids).slice(0, 3);
+        map.set(q.id, shuffleArray([q.id, ...picked]));
+      }
+    }
+    return map;
+  }, [questions]);
 
   const totalRounds = questions.length;
   const [roundIdx, setRoundIdx] = useState(0);
@@ -221,6 +233,7 @@ export function DuelArena({
     if (playerNum === 1) {
       if (p1Feedback) return;
       const isCorrect = pickedId === p1Target.id;
+      vibrateReveal(isCorrect);
       if (isCorrect) {
         setP1Score((s) => s + 100);
         playCorrect(soundRef.current);
@@ -231,6 +244,7 @@ export function DuelArena({
     } else {
       if (p2Feedback) return;
       const isCorrect = pickedId === p2Target.id;
+      vibrateReveal(isCorrect);
       if (isCorrect) {
         setP2Score((s) => s + 100);
         playCorrect(soundRef.current);
@@ -444,9 +458,10 @@ export function DuelArena({
                 geojson={geojson}
                 regionFilterId={region.id}
                 subregionFilterId={subregion.id}
-                bbox={subregion.bbox}
+                bbox={subregion.id === "non_member_odd_one" ? side.target.bbox : subregion.bbox}
                 correctId={showCorrectId}
                 wrongId={showWrongId}
+                candidateIds={candidateMap.get(side.target.id) || null}
                 hoverable={!side.feedback && !roundTimedOut}
                 onPickFeature={(fid, fname) => handlePlayerPick(side.num, fid, fname)}
               />
@@ -462,7 +477,11 @@ export function DuelArena({
                     >
                       {side.name}
                     </span>
-                    <span className="text-[11px] text-slate-300">Xaritadan toping:</span>
+                    <span className="text-[11px] text-slate-300">
+                      {candidateMap.has(side.target.id)
+                        ? "Ajratilgan 4 tadan a'zo EMASINI bosing:"
+                        : "Xaritadan toping:"}
+                    </span>
                   </div>
                   <div
                     className={`${

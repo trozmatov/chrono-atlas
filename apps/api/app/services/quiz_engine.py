@@ -76,6 +76,53 @@ _ALLIANCE_RIDDLES: list[tuple[str, str, str]] = [
     ("BLR", "MDH shtab-kvartirasi (Minsk) joylashgan va 2024-yilda SHHTning 10-a'zosi bo'lgan davlat", "MDH (Minsk) • SHHT (2024)"),
 ]
 
+_ALLIANCE_ODD_ONE_OUT: list[tuple[str, str, str, list[float]]] = [
+    ("CHE", "eu", "Qaysi Yevropa davlati Yevropa Ittifoqi (YEI) a'zosi EMAS?", [-12.0, 34.0, 36.0, 71.0]),
+    ("NOR", "eu", "Qaysi Skandinaviya davlati Yevropa Ittifoqi (YEI) a'zosi EMAS?", [-12.0, 34.0, 36.0, 71.0]),
+    ("GBR", "eu", "Qaysi davlat hozirda (Brexitdan keyin) YEI a'zosi EMAS?", [-12.0, 34.0, 36.0, 71.0]),
+    ("SRB", "eu", "Qaysi Bolqon davlati Yevropa Ittifoqi (YEI) a'zosi EMAS?", [-12.0, 34.0, 36.0, 71.0]),
+    ("AUT", "nato", "Qaysi Markaziy Yevropa davlati NATO a'zosi EMAS?", [-25.0, 34.0, 46.0, 72.0]),
+    ("IRL", "nato", "Qaysi G'arbiy Yevropa davlati NATO a'zosi EMAS?", [-25.0, 34.0, 46.0, 72.0]),
+    ("UKR", "nato", "Qaysi Sharqiy Yevropa davlati NATO a'zosi EMAS?", [-12.0, 34.0, 46.0, 72.0]),
+    ("GRC", "warsaw-pact", "Qaysi davlat Varshava shartnomasi (1955–1991) a'zosi BO'LMAGAN?", [8.0, 34.0, 95.0, 72.0]),
+    ("FIN", "warsaw-pact", "Qaysi Shimoliy Yevropa davlati Varshava shartnomasi a'zosi BO'LMAGAN?", [8.0, 38.0, 95.0, 72.0]),
+    ("TKM", "sco", "Qaysi Markaziy Osiyo davlati SHHT a'zosi EMAS?", [22.0, 6.0, 136.0, 72.0]),
+    ("AZE", "sco", "Qaysi davlat Shanxay Hamkorlik Tashkiloti (SHHT) a'zosi EMAS?", [22.0, 6.0, 136.0, 72.0]),
+    ("TJK", "ots", "Qaysi Markaziy Osiyo davlati Turkiy Davlatlar Tashkiloti (TDT) a'zosi EMAS?", [15.0, 35.0, 88.0, 56.0]),
+    ("ARM", "ots", "Qaysi Kavkaz davlati Turkiy Davlatlar Tashkiloti (TDT) a'zosi EMAS?", [15.0, 35.0, 88.0, 56.0]),
+    ("GEO", "cis", "Qaysi sobiq SSSR davlati hozirda MDH a'zosi EMAS?", [22.0, 35.0, 145.0, 72.0]),
+    ("EST", "cis", "Qaysi Boltiqbo'yi davlati MDH a'zosi EMAS?", [20.0, 35.0, 145.0, 72.0]),
+    ("TUR", "brics", "Qaysi davlat BRICS+ a'zosi EMAS?", [-75.0, -36.0, 145.0, 70.0]),
+    ("MEX", "brics", "Qaysi yirik davlat BRICS+ a'zosi EMAS?", [-118.0, -36.0, 145.0, 70.0]),
+    ("JPN", "asean", "Qaysi Osiyo davlati ASEAN a'zosi EMAS?", [92.0, -12.0, 148.0, 46.0]),
+    ("KOR", "asean", "Qaysi Sharqiy Osiyo davlati ASEAN a'zosi EMAS?", [92.0, -12.0, 142.0, 42.0]),
+    ("IRN", "arab-league", "Qaysi Yaqin Sharq davlati Arab Davlatlari Ligasi a'zosi EMAS?", [-18.0, -3.0, 64.0, 40.0]),
+    ("ISR", "arab-league", "Qaysi Yaqin Sharq davlati Arab Davlatlari Ligasi a'zosi EMAS?", [-18.0, -3.0, 61.0, 38.0]),
+    ("CHN", "g7", "Qaysi yirik iqtisodiyot G7 (Katta Yettilik) a'zosi EMAS?", [-135.0, 15.0, 150.0, 72.0]),
+    ("OMN", "opec", "Qaysi Fors ko'rfazi davlati OPEC a'zosi EMAS?", [-74.0, -20.0, 62.0, 40.0]),
+    ("SWE", "ww2-axis", "Qaysi Yevropa davlati II Jahon urushida O'q davlatlari bloki a'zosi BO'LMAGAN?", [4.0, 10.0, 148.0, 69.0]),
+]
+
+
+def _alliance_full_member_isos(
+    alliance: dict[str, Any],
+    world_items_by_iso: dict[str, dict[str, Any]],
+) -> list[str]:
+    is_historical = alliance.get("dissolved_year") is not None
+    seen: set[str] = set()
+    isos: list[str] = []
+    for member in alliance.get("members", []):
+        iso = member["iso"]
+        if iso in seen or iso not in world_items_by_iso:
+            continue
+        if member.get("role") == "observer":
+            continue
+        if not is_historical and member.get("left") is not None:
+            continue
+        seen.add(iso)
+        isos.append(iso)
+    return isos
+
 
 def _format_alliance_member_badge(short: str, member: dict[str, Any]) -> str:
     joined = member["joined"]
@@ -116,17 +163,53 @@ def _build_alliances_quiz_extension(
             }
         )
 
+    alliances_by_id = {a["id"]: a for a in get_curated_alliances()}
+
+    odd_one_items: list[dict[str, Any]] = []
+    for iso, aid, question_uz, q_bbox in _ALLIANCE_ODD_ONE_OUT:
+        base = world_items_by_iso.get(iso)
+        alliance = alliances_by_id.get(aid)
+        if not base or not alliance:
+            continue
+        member_isos = [
+            x
+            for x in _alliance_full_member_isos(alliance, world_items_by_iso)
+            if x != iso
+        ]
+        if len(member_isos) < 3:
+            continue
+        odd_one_items.append(
+            {
+                "id": iso,
+                "name_uz": question_uz,
+                "reveal_name_uz": base["name_uz"],
+                "capital_uz": f"Istisno • 3 tasi {alliance['short_uz']} a'zosi, 1 tasi EMAS",
+                "hint_uz": alliance["name_uz"],
+                "region": "alliances",
+                "subregion": "non_member_odd_one",
+                "lng": base["lng"],
+                "lat": base["lat"],
+                "is_small": base.get("is_small", False),
+                "bbox": q_bbox,
+                "distractor_ids": member_isos,
+            }
+        )
+
     subregions: list[dict[str, Any]] = [
         {
             "id": "mixed_riddles",
             "name_uz": "Aralash: Ittifoqlar topishmoqlari (30)",
             "count": len(riddle_items),
             "bbox": [-130.0, -45.0, 150.0, 72.0],
-        }
+        },
+        {
+            "id": "non_member_odd_one",
+            "name_uz": "A'zo BO'LMAGAN davlatni toping (Istisno)",
+            "count": len(odd_one_items),
+            "bbox": [-130.0, -45.0, 150.0, 72.0],
+        },
     ]
-    alliance_items: list[dict[str, Any]] = list(riddle_items)
-
-    alliances_by_id = {a["id"]: a for a in get_curated_alliances()}
+    alliance_items: list[dict[str, Any]] = list(riddle_items) + odd_one_items
     for aid, title_uz, sub_bbox in _ALLIANCE_QUIZ_SUBREGIONS:
         alliance = alliances_by_id.get(aid)
         if not alliance:
@@ -168,7 +251,7 @@ def _build_alliances_quiz_extension(
     region_def: dict[str, Any] = {
         "id": "alliances",
         "name_uz": "Ittifoqlar va Birlashmalar",
-        "description_uz": "YEI, NATO, Varshava, TDT, SHHT, BRICS+ va topishmoqlar",
+        "description_uz": "YEI, NATO, Varshava, TDT, SHHT, BRICS+, topishmoqlar va istisnolar",
         "icon": "alliances",
         "geojson_url": "/quiz/world.geojson",
         "question_presets": [5, 10, 15],
@@ -209,12 +292,18 @@ def build_question_markers(
     recent_distractor_ids: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
     """Select 3 varied, well-separated distractors without repeating the same corner items."""
-    candidates = [x for x in pool if x["id"] != target["id"]]
+    explicit_ids = target.get("distractor_ids")
+    if explicit_ids:
+        allowed_ids = set(explicit_ids)
+        candidates = [x for x in pool if x["id"] in allowed_ids and x["id"] != target["id"]]
+    else:
+        candidates = [x for x in pool if x["id"] != target["id"]]
     chosen: list[dict[str, Any]] = [target]
 
     if candidates:
-        lngs = [float(x["lng"]) for x in pool]
-        lats = [float(x["lat"]) for x in pool]
+        span_items = [target] + candidates if explicit_ids else pool
+        lngs = [float(x["lng"]) for x in span_items]
+        lats = [float(x["lat"]) for x in span_items]
         span = max(max(lngs) - min(lngs), max(lats) - min(lats), 1.0)
         min_sep = span * 0.14
     else:
@@ -320,7 +409,7 @@ def _build_question_set(
             if it["region"] not in ("uzbekistan", "historical", "alliances")
         ]
     elif region_id == "alliances":
-        if subregion["id"] == "mixed_riddles":
+        if subregion["id"] in ("mixed_riddles", "non_member_odd_one"):
             distractor_pool = [
                 it
                 for it in all_items

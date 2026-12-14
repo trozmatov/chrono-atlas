@@ -20,6 +20,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { API_BASE, getWsBaseUrl } from "@/lib/api";
+import { vibrateReveal, vibrateTap } from "@/lib/quizAudio";
 import {
   OPTION_STYLE,
   type KahootPlayerState,
@@ -89,6 +90,7 @@ function StudentPlayInner() {
   const reconnectTimerRef = useRef<number | null>(null);
   const handshakeTimerRef = useRef<number | null>(null);
   const answerSafetyTimerRef = useRef<number | null>(null);
+  const lastVibratedRevealRef = useRef<string | null>(null);
 
   const clearWsTimers = () => {
     if (pingTimerRef.current !== null) {
@@ -495,6 +497,21 @@ function StudentPlayInner() {
     }
   }, [playerState?.question_index, playerState?.phase]);
 
+  // Vibrate once per reveal transition on phones (safe against 1.5s HTTP polling duplicates)
+  useEffect(() => {
+    if (!playerState || playerState.phase === "lobby") {
+      lastVibratedRevealRef.current = null;
+      return;
+    }
+    if (playerState.phase === "reveal") {
+      const key = String(playerState.question_index ?? -1);
+      if (lastVibratedRevealRef.current !== key) {
+        lastVibratedRevealRef.current = key;
+        vibrateReveal(Boolean(playerState.is_correct));
+      }
+    }
+  }, [playerState?.phase, playerState?.question_index, playerState?.is_correct]);
+
   // Preload region GeoJSON with 3 retries & timeout so slow mobile connections don't freeze
   const activeGeojsonUrl = playerState?.region?.geojson_url;
   useEffect(() => {
@@ -600,6 +617,7 @@ function StudentPlayInner() {
 
   const submitChoice = (choice: QuizOptionLetter) => {
     if (pendingChoice || playerState?.submitted_choice) return;
+    vibrateTap();
     setPendingChoice(choice);
 
     const ws = wsRef.current;
@@ -648,6 +666,7 @@ function StudentPlayInner() {
     const now = Date.now();
     if (now - lastReactionRef.current < 400) return;
     lastReactionRef.current = now;
+    vibrateTap();
     setSentReactionCount((c) => c + 1);
     setRecentEmoji(emoji);
     window.setTimeout(() => {
@@ -783,7 +802,7 @@ function StudentPlayInner() {
     const regionId = playerState.region?.id || "world";
     const subregionId = playerState.subregion?.id || "all";
     const activeBbox: [number, number, number, number] =
-      (regionId === "historical"
+      (regionId === "historical" || subregionId === "non_member_odd_one"
         ? isReveal
           ? playerState.bbox
           : playerState.question?.bbox

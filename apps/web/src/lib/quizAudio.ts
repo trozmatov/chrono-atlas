@@ -330,3 +330,23 @@ export function stopQuizMusic(): void {
     musicMasterGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05);
   }
 }
+
+// ==================== MOBILE HAPTIC FEEDBACK (VIBRATION API) ====================
+
+export function vibrateTap(): void {
+  if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
+  try {
+    navigator.vibrate(25);
+  } catch {
+    // ignore unsupported browsers
+  }
+}
+
+export function vibrateReveal(isCorrect: boolean): void {
+  if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
+  try {
+    navigator.vibrate(isCorrect ? [45, 50, 85] : [130, 55, 130]);
+  } catch {
+    // ignore unsupported browsers
+  }
+}

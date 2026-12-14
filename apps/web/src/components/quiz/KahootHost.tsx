@@ -980,7 +980,11 @@ export function KahootHost({
           geojson={geojson}
           regionFilterId={region.id}
           subregionFilterId={subregion.id}
-          bbox={region.id === "historical" ? activeBbox : subregion.bbox}
+          bbox={
+            region.id === "historical" || subregion.id === "non_member_odd_one"
+              ? activeBbox
+              : subregion.bbox
+          }
           correctId={isReveal ? state.correct_item_id || null : null}
           hoverable={false}
           markers={state.markers || []}

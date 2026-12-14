@@ -14,6 +14,7 @@ interface QuizMapCanvasProps {
   bbox: [number, number, number, number];
   correctId?: string | null;
   wrongId?: string | null;
+  candidateIds?: string[] | null;
   hoverable?: boolean;
   markers?: QuizMarker[];
   revealedLetter?: QuizOptionLetter | null;
@@ -112,6 +113,7 @@ function QuizMapCanvasInner({
   bbox,
   correctId = null,
   wrongId = null,
+  candidateIds = null,
   hoverable = true,
   markers = [],
   revealedLetter = null,
@@ -138,6 +140,9 @@ function QuizMapCanvasInner({
 
   const compactRef = useRef(compactMarkers);
   compactRef.current = compactMarkers;
+  const candidateIdsRef = useRef(candidateIds);
+  candidateIdsRef.current = candidateIds;
+  const candidateKey = candidateIds?.join(",") || "";
   const boundsPad = compactMarkers ? 16 : 28;
   // Build filtered FeatureCollection & small hit-circle Points
   const buildFilteredCollections = () => {
@@ -200,14 +205,27 @@ function QuizMapCanvasInner({
   const updatePaintColors = (map: maplibregl.Map) => {
     const cId = correctId || "__none__";
     const wId = wrongId || "__none__";
-    const fillExpr: maplibregl.ExpressionSpecification = [
-      "case",
-      ["==", ["get", "id"], cId],
-      "#22c55e",
-      ["==", ["get", "id"], wId],
-      "#ef4444",
-      "#ffffff",
-    ];
+    const cands = candidateIdsRef.current;
+    const fillExpr: maplibregl.ExpressionSpecification =
+      cands && cands.length > 0
+        ? [
+            "case",
+            ["==", ["get", "id"], cId],
+            "#22c55e",
+            ["==", ["get", "id"], wId],
+            "#ef4444",
+            ["in", ["get", "id"], ["literal", cands]],
+            "#a5b4fc",
+            "#f1f5f9",
+          ]
+        : [
+            "case",
+            ["==", ["get", "id"], cId],
+            "#22c55e",
+            ["==", ["get", "id"], wId],
+            "#ef4444",
+            "#ffffff",
+          ];
     if (map.getLayer("quiz-polygons-fill")) {
       map.setPaintProperty("quiz-polygons-fill", "fill-color", fillExpr);
     }
@@ -327,9 +345,14 @@ function QuizMapCanvasInner({
           }
           return;
         }
-        const hits = map.queryRenderedFeatures(e.point, {
+        const rawHits = map.queryRenderedFeatures(e.point, {
           layers: ["quiz-small-targets", "quiz-polygons-fill"],
         });
+        const cands = candidateIdsRef.current;
+        const hits =
+          cands && cands.length > 0
+            ? rawHits.filter((h) => h.properties?.id && cands.includes(String(h.properties.id)))
+            : rawHits;
         map.getCanvas().style.cursor = hits.length > 0 ? "pointer" : "";
         const hitId =
           hits.length > 0 && hits[0].properties?.id
@@ -342,6 +365,10 @@ function QuizMapCanvasInner({
 
       map.on("click", (e) => {
         if (!onPickRef.current) return;
+        const cands = candidateIdsRef.current;
+        const isAllowedHit = (idVal: string) =>
+          !cands || cands.length === 0 || cands.includes(idVal);
+
         // Check small circular hit-targets FIRST (so Tashkent City takes precedence over Tashkent Region)
         const smallHits = map.queryRenderedFeatures(
           [
@@ -352,7 +379,7 @@ function QuizMapCanvasInner({
         );
         if (smallHits.length > 0) {
           const p = smallHits[0].properties || {};
-          if (p.id) {
+          if (p.id && isAllowedHit(String(p.id))) {
             onPickRef.current(String(p.id), String(p.name_uz || p.id));
             return;
           }
@@ -370,11 +397,12 @@ function QuizMapCanvasInner({
             { layers: ["quiz-polygons-fill"] }
           );
         }
-        if (polyHits.length > 0) {
-          const p = polyHits[0].properties || {};
-          if (p.id) {
-            onPickRef.current(String(p.id), String(p.name_uz || p.id));
-          }
+        const validPoly = polyHits.find(
+          (h) => h.properties?.id && isAllowedHit(String(h.properties.id))
+        );
+        if (validPoly?.properties?.id) {
+          const p = validPoly.properties;
+          onPickRef.current(String(p.id), String(p.name_uz || p.id));
         }
       });
 
@@ -452,7 +480,7 @@ function QuizMapCanvasInner({
     if (!map || !readyRef.current) return;
     updatePaintColors(map);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapReady, correctId, wrongId, hoverable]);
+  }, [mapReady, correctId, wrongId, candidateKey, hoverable]);
 
   const hasMarkerPicker = Boolean(onPickMarker);
 

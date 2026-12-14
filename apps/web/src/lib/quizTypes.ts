@@ -32,6 +32,7 @@ export interface QuizItemMeta {
   is_small: boolean;
   area_sq_km?: number;
   bbox: [number, number, number, number];
+  distractor_ids?: string[];
 }
 
 export interface QuizCatalog {
@@ -287,6 +288,7 @@ export interface AssignmentQuestionPayload {
   bbox?: [number, number, number, number];
   markers?: QuizMarker[];
   options?: QuizOptionLetter[];
+  candidate_ids?: string[];
 }
 
 export interface AssignmentAnswerFeedback {

@@ -20,6 +20,14 @@ import {
   createCampaignTipImage,
 } from "@/lib/campaignCurves";
 import {
+  buildGdpYearSnapshots,
+  formatGdpUsd,
+  formatPerCapita,
+  getGdpChoroplethColor,
+  type GdpCountrySeries,
+  type GdpMetric,
+} from "@/lib/gdpUtils";
+import {
   CARTOGRAPHY_PALETTES,
   createHistoricalBasemapStyle,
 } from "@/lib/historicalBasemap";
@@ -305,6 +313,77 @@ function buildAlliancesGeoJson(
   };
 }
 
+function buildGdpChoroplethGeoJson(
+  series: GdpCountrySeries[] | undefined,
+  worldMap: Map<string, GeoJSON.Feature> | null,
+  currentYear: number,
+  metric: GdpMetric,
+  selectedIso: string | null,
+  lang: Language
+): {
+  polygons: GeoJSON.FeatureCollection;
+  labels: GeoJSON.FeatureCollection;
+} {
+  if (!series || series.length === 0 || !worldMap || currentYear < 1820) {
+    return {
+      polygons: { type: "FeatureCollection", features: [] },
+      labels: { type: "FeatureCollection", features: [] },
+    };
+  }
+
+  const snapshots = buildGdpYearSnapshots(series, currentYear, metric);
+  const polyFeatures: GeoJSON.Feature[] = [];
+  const labelFeatures: GeoJSON.Feature[] = [];
+
+  for (const snap of snapshots) {
+    const country = worldMap.get(snap.iso);
+    if (!country) continue;
+    const isSelected = snap.iso === selectedIso;
+    const val = metric === "gdp_b" ? snap.gdp_b : snap.per_capita;
+    const formatted =
+      metric === "gdp_b" ? formatGdpUsd(snap.gdp_b) : formatPerCapita(snap.per_capita);
+    const title = lang === "uz" ? snap.name_uz : snap.name_en;
+    const labelText = `${title}\n${formatted}`;
+
+    polyFeatures.push({
+      type: "Feature",
+      properties: {
+        iso: snap.iso,
+        name_uz: snap.name_uz,
+        name_en: snap.name_en,
+        gdp_b: snap.gdp_b,
+        per_capita: snap.per_capita,
+        pop_m: snap.pop_m,
+        rank: snap.rank,
+        growth_10y_pct: snap.growth_10y_pct,
+        year: currentYear,
+        fill_color: isSelected ? "#f59e0b" : getGdpChoroplethColor(val, metric),
+        is_selected: isSelected,
+      },
+      geometry: country.geometry,
+    });
+
+    labelFeatures.push({
+      type: "Feature",
+      properties: {
+        iso: snap.iso,
+        rank: snap.rank,
+        is_selected: isSelected,
+        label_text: labelText,
+      },
+      geometry: {
+        type: "Point",
+        coordinates: snap.center,
+      },
+    });
+  }
+
+  return {
+    polygons: { type: "FeatureCollection", features: polyFeatures },
+    labels: { type: "FeatureCollection", features: labelFeatures },
+  };
+}
+
 function registerCampaignArrowImages(map: maplibregl.Map, activeTheme: ThemeMode): void {
   const halo = activeTheme === "light" ? "#fffbeb" : "#0f172a";
   const fill = activeTheme === "light" ? "#dc2626" : "#f97316";
@@ -346,6 +425,8 @@ export function HistoricalMapView({
   const theme = useAtlasStore((s) => s.theme);
   const cultureFilter = useAtlasStore((s) => s.cultureFilter);
   const selectedAllianceId = useAtlasStore((s) => s.selectedAllianceId);
+  const gdpMetric = useAtlasStore((s) => s.gdpMetric);
+  const selectedGdpIso = useAtlasStore((s) => s.selectedGdpIso);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const readyRef = useRef(false);
@@ -367,6 +448,8 @@ export function HistoricalMapView({
     activeLayers,
     cultureFilter,
     selectedAllianceId,
+    gdpMetric,
+    selectedGdpIso,
     lang,
     theme,
     selectedPolitySlug,
@@ -379,6 +462,8 @@ export function HistoricalMapView({
     activeLayers,
     cultureFilter,
     selectedAllianceId,
+    gdpMetric,
+    selectedGdpIso,
     lang,
     theme,
     selectedPolitySlug,
@@ -500,6 +585,8 @@ export function HistoricalMapView({
       map.addSource("spatial-diff", { type: "geojson", data: diffRef.current || emptyFc });
       map.addSource("alliances", { type: "geojson", data: emptyFc });
       map.addSource("alliance-labels", { type: "geojson", data: emptyFc });
+      map.addSource("gdp-choropleth", { type: "geojson", data: emptyFc });
+      map.addSource("gdp-labels", { type: "geojson", data: emptyFc });
       map.addSource("research-notes", { type: "geojson", data: emptyFc });
       map.addSource("admin-draw", { type: "geojson", data: emptyFc });
 
@@ -690,6 +777,46 @@ export function HistoricalMapView({
           "line-width": 1.8,
           "line-dasharray": [4, 2.5],
           "line-opacity": 0.9,
+        },
+      });
+
+      // 2c. Live Country GDP Evolution Choropleth Layer (1820-2025)
+      map.addLayer({
+        id: "gdp-fill",
+        type: "fill",
+        source: "gdp-choropleth",
+        paint: {
+          "fill-color": ["get", "fill_color"],
+          "fill-opacity": 0.78,
+        },
+      });
+      map.addLayer({
+        id: "gdp-outline",
+        type: "line",
+        source: "gdp-choropleth",
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": ["case", ["==", ["get", "is_selected"], true], 2.6, 0.9],
+          "line-opacity": 0.85,
+        },
+      });
+      map.addLayer({
+        id: "gdp-labels",
+        type: "symbol",
+        source: "gdp-labels",
+        minzoom: 2.1,
+        layout: {
+          "text-field": ["get", "label_text"],
+          "text-font": ["Open Sans Bold"],
+          "text-size": ["case", ["==", ["get", "is_selected"], true], 12, 10],
+          "text-max-width": 10,
+          "text-allow-overlap": false,
+          "symbol-sort-key": ["get", "rank"],
+        },
+        paint: {
+          "text-color": "#064e3b",
+          "text-halo-color": "#f8fafc",
+          "text-halo-width": 1.6,
         },
       });
 
@@ -1086,6 +1213,7 @@ export function HistoricalMapView({
           "military-campaigns-casing",
           "military-campaigns-tips",
           "demographics-circles",
+          "gdp-fill",
           "trade-lines",
           "alliances-fill",
           "polities-fill",
@@ -1302,6 +1430,50 @@ export function HistoricalMapView({
         }
       }
 
+      const gdpFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["gdp-fill"],
+      });
+      if (gdpFeatures.length > 0) {
+        const gp = gdpFeatures[0].properties || {};
+        const iso = String(gp.iso || "");
+        if (iso) {
+          useAtlasStore.getState().setSelectedGdpIso(iso);
+        }
+        const isUz = latestStateRef.current.lang === "uz";
+        const title = isUz ? gp.name_uz || gp.name_en : gp.name_en || gp.name_uz;
+        const yr = gp.year ?? jdnToDate(latestStateRef.current.jdn).year;
+        const gdpStr = formatGdpUsd(Number(gp.gdp_b || 0));
+        const pcStr = formatPerCapita(Number(gp.per_capita || 0));
+        const popNum = Number(gp.pop_m || 0);
+        const popStr = popNum >= 1 ? `${popNum.toFixed(1)}M` : `${Math.round(popNum * 1000)}K`;
+        const g10 = gp.growth_10y_pct !== null && gp.growth_10y_pct !== undefined ? Number(gp.growth_10y_pct) : null;
+        const gHtml =
+          g10 !== null && Number.isFinite(g10)
+            ? `<div>${isUz ? "10 yillik o'zgarish" : "10y change"}: <strong style="color:${g10 >= 0 ? "#059669" : "#dc2626"}">${g10 >= 0 ? "+" : ""}${g10.toFixed(1)}%</strong></div>`
+            : "";
+
+        activePopupRef.current?.remove();
+        popupOwnerLayerRef.current = "demographics";
+        activePopupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "300px" })
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div style="color:#0f172a;font-size:12px;line-height:1.45">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px">
+                <strong>📊 ${title} (${yr})</strong>
+                <span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;background:#10b98122;color:#047857">#${gp.rank}</span>
+              </div>
+              <div style="color:#334155">
+                <div>${isUz ? "Umumiy YaIM" : "Nominal GDP"}: <strong>${gdpStr}</strong></div>
+                <div>${isUz ? "Jon boshiga" : "GDP / capita"}: <strong>${pcStr}</strong></div>
+                <div>${isUz ? "Aholisi" : "Population"}: <strong>${popStr}</strong></div>
+                ${gHtml}
+              </div>
+            </div>`
+          )
+          .addTo(map);
+        return;
+      }
+
       const features = map.queryRenderedFeatures(e.point, {
         layers: ["polities-fill"],
       });
@@ -1467,6 +1639,21 @@ export function HistoricalMapView({
         activeTheme === "light" ? "#ffffff" : "#0f172a"
       );
     }
+    if (map.getLayer("gdp-outline")) {
+      map.setPaintProperty(
+        "gdp-outline",
+        "line-color",
+        activeTheme === "light" ? "#ffffff" : "#0f172a"
+      );
+    }
+    if (map.getLayer("gdp-labels")) {
+      map.setPaintProperty(
+        "gdp-labels",
+        "text-color",
+        activeTheme === "light" ? "#064e3b" : "#ecfdf5"
+      );
+      map.setPaintProperty("gdp-labels", "text-halo-color", p.labelHalo);
+    }
     if (map.getLayer("polities-vassal-border")) {
       map.setPaintProperty("polities-vassal-border", "line-color", [
         "case",
@@ -1486,11 +1673,19 @@ export function HistoricalMapView({
   const applyFiltersAndVisibility = (map: maplibregl.Map) => {
     const cur = latestStateRef.current;
     const curDiff = diffRef.current;
+    const currentYear = jdnToDate(cur.jdn).year;
     const showAlliances = cur.activeLayers.includes("alliances") && !curDiff;
-    const showPolities = cur.activeLayers.includes("polities") && !curDiff && !showAlliances;
+    const showDemo = cur.activeLayers.includes("demographics");
+    const showGdpChoropleth =
+      showDemo &&
+      !showAlliances &&
+      !curDiff &&
+      currentYear >= 1820 &&
+      (bundleRef.current?.gdp_series?.length ?? 0) > 0;
+    const showPolities =
+      cur.activeLayers.includes("polities") && !curDiff && !showAlliances && !showGdpChoropleth;
     const showMilitary = cur.activeLayers.includes("military");
     const showTrade = cur.activeLayers.includes("trade");
-    const showDemo = cur.activeLayers.includes("demographics");
     const showCulture = cur.activeLayers.includes("culture");
     const cFilter: CultureFilter = cur.cultureFilter || "all";
 
@@ -1565,6 +1760,44 @@ export function HistoricalMapView({
     setVis("military-battle-labels", showMilitary);
     setVis("trade-lines", showTrade);
     setVis("demographics-circles", showDemo);
+    setVis("gdp-fill", showGdpChoropleth);
+    setVis("gdp-outline", showGdpChoropleth);
+    setVis("gdp-labels", showGdpChoropleth);
+
+    if (showGdpChoropleth && bundleRef.current?.gdp_series) {
+      if (cachedWorldCountries) {
+        const built = buildGdpChoroplethGeoJson(
+          bundleRef.current.gdp_series,
+          cachedWorldCountries,
+          currentYear,
+          cur.gdpMetric,
+          cur.selectedGdpIso,
+          cur.lang
+        );
+        (map.getSource("gdp-choropleth") as GeoJSONSource | undefined)?.setData(built.polygons);
+        (map.getSource("gdp-labels") as GeoJSONSource | undefined)?.setData(built.labels);
+      } else {
+        void loadWorldCountries().then((worldMap) => {
+          if (!readyRef.current || !mapRef.current) return;
+          const latest = latestStateRef.current;
+          const yr = jdnToDate(latest.jdn).year;
+          const built = buildGdpChoroplethGeoJson(
+            bundleRef.current?.gdp_series,
+            worldMap,
+            yr,
+            latest.gdpMetric,
+            latest.selectedGdpIso,
+            latest.lang
+          );
+          (mapRef.current.getSource("gdp-choropleth") as GeoJSONSource | undefined)?.setData(
+            built.polygons
+          );
+          (mapRef.current.getSource("gdp-labels") as GeoJSONSource | undefined)?.setData(
+            built.labels
+          );
+        });
+      }
+    }
     setVis("culture-fill", showCulture);
     setVis(
       "culture-outline-religion",
@@ -1701,7 +1934,7 @@ export function HistoricalMapView({
     void ensureEpochChunkForMap(map, jdn);
     applyFiltersAndVisibility(map);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jdn, activeLayers, cultureFilter, selectedAllianceId, lang, selectedPolitySlug]);
+  }, [jdn, activeLayers, cultureFilter, selectedAllianceId, gdpMetric, selectedGdpIso, lang, selectedPolitySlug]);
 
   useEffect(() => {
     const map = mapRef.current;

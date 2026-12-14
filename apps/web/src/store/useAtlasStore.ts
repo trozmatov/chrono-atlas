@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { AuthUser } from "@/lib/api";
+import type { GdpMetric } from "@/lib/gdpUtils";
 import { dateToJdn, type DatePrecision, type Language } from "@/lib/jdn";
 
 export type CompareMode = "none" | "split" | "swipe" | "diff";
@@ -35,6 +36,8 @@ interface AtlasState {
   cultureFilter: CultureFilter;
   selectedPolitySlug: string | null;
   selectedAllianceId: string | null;
+  gdpMetric: GdpMetric;
+  selectedGdpIso: string | null;
   camera: CameraState;
   pinNoteMode: boolean;
   pendingNoteCoords: { lng: number; lat: number } | null;
@@ -57,6 +60,8 @@ interface AtlasState {
   setCultureFilter: (filter: CultureFilter) => void;
   setSelectedPolitySlug: (slug: string | null) => void;
   setSelectedAllianceId: (id: string | null) => void;
+  setGdpMetric: (metric: GdpMetric) => void;
+  setSelectedGdpIso: (iso: string | null) => void;
   setCamera: (cam: CameraState) => void;
   setPinNoteMode: (active: boolean) => void;
   setPendingNoteCoords: (coords: { lng: number; lat: number } | null) => void;
@@ -81,6 +86,8 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   cultureFilter: "all",
   selectedPolitySlug: null,
   selectedAllianceId: null,
+  gdpMetric: "gdp_b",
+  selectedGdpIso: null,
   camera: { lng: 62.5, lat: 38.5, zoom: 3.3 },
   pinNoteMode: false,
   pendingNoteCoords: null,
@@ -132,6 +139,8 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   setCultureFilter: (cultureFilter) => set({ cultureFilter }),
   setSelectedPolitySlug: (selectedPolitySlug) => set({ selectedPolitySlug }),
   setSelectedAllianceId: (selectedAllianceId) => set({ selectedAllianceId }),
+  setGdpMetric: (gdpMetric) => set({ gdpMetric }),
+  setSelectedGdpIso: (selectedGdpIso) => set({ selectedGdpIso }),
   setCamera: (camera) => set({ camera }),
   setPinNoteMode: (pinNoteMode) => set({ pinNoteMode }),
   setPendingNoteCoords: (pendingNoteCoords) =>

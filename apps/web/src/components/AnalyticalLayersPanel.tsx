@@ -13,9 +13,11 @@ import {
   Layers,
   Lock,
   Swords,
+  TrendingUp,
   X,
 } from "lucide-react";
 import type { AtlasBundle } from "@/lib/api";
+import type { GdpMetric } from "@/lib/gdpUtils";
 import { t } from "@/lib/i18n";
 import { jdnToDate, type Language } from "@/lib/jdn";
 import type { CultureFilter, LayerId } from "@/store/useAtlasStore";
@@ -34,6 +36,10 @@ interface AnalyticalLayersPanelProps {
   onSetCultureFilter: (filter: CultureFilter) => void;
   onOpenBattles: () => void;
   onOpenAlliances: () => void;
+  onOpenGdp: () => void;
+  gdpMetric: GdpMetric;
+  onSetGdpMetric: (metric: GdpMetric) => void;
+  totalGdpCountries: number;
   onLockedClick: () => void;
 }
 
@@ -190,6 +196,10 @@ export function AnalyticalLayersPanel({
   onSetCultureFilter,
   onOpenBattles,
   onOpenAlliances,
+  onOpenGdp,
+  gdpMetric,
+  onSetGdpMetric,
+  totalGdpCountries,
   onLockedClick,
 }: AnalyticalLayersPanelProps) {
   const [legendOpen, setLegendOpen] = useState(true);
@@ -469,6 +479,51 @@ export function AnalyticalLayersPanel({
                     </div>
                   )}
 
+                  {/* Nested contextual control under Demographics / GDP */}
+                  {def.id === "demographics" && !locked && (
+                    <div className="px-2.5 pb-2 pt-0.5 space-y-1.5">
+                      {checked && (
+                        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-white/85 dark:bg-slate-900/90 border border-emerald-200/80 dark:border-emerald-900/60">
+                          <button
+                            type="button"
+                            onClick={() => onSetGdpMetric("gdp_b")}
+                            className={`flex-1 py-1 px-1 rounded-md text-[10px] font-semibold transition ${
+                              gdpMetric === "gdp_b"
+                                ? "bg-emerald-600 text-white shadow-sm"
+                                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                            }`}
+                          >
+                            {lang === "uz" ? "Umumiy YaIM" : "Total GDP"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSetGdpMetric("per_capita")}
+                            className={`flex-1 py-1 px-1 rounded-md text-[10px] font-semibold transition ${
+                              gdpMetric === "per_capita"
+                                ? "bg-emerald-600 text-white shadow-sm"
+                                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                            }`}
+                          >
+                            {lang === "uz" ? "Jon boshiga" : "Per Capita"}
+                          </button>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onOpenGdp}
+                        className="w-full flex items-center justify-between gap-1.5 py-1 px-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 hover:bg-emerald-600 hover:text-white dark:hover:bg-emerald-600 border border-emerald-200 dark:border-emerald-900/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 transition"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <TrendingUp className="w-3 h-3" />
+                          {lang === "uz"
+                            ? `YaIM dinamikasi (${totalGdpCountries} davlat)`
+                            : `GDP Dynamics (${totalGdpCountries})`}
+                        </span>
+                        <span>→</span>
+                      </button>
+                    </div>
+                  )}
+
                   {/* Nested contextual control under Culture */}
                   {def.id === "culture" && !locked && checked && (
                     <div className="px-2.5 pb-2 pt-0.5">
@@ -617,16 +672,26 @@ export function AnalyticalLayersPanel({
                       </>
                     )}
                     {effectiveActive.includes("demographics") && (
-                      <div className="flex items-center gap-2">
-                        <span className="w-5 flex justify-center shrink-0">
-                          <span className="w-3 h-3 rounded-full bg-emerald-500/45 border border-emerald-600 inline-block" />
-                        </span>
-                        <span>
-                          {lang === "uz"
-                            ? "Shahar aholisi va YaIM"
-                            : "City population & GDP"}
-                        </span>
-                      </div>
+                      <>
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 h-2 rounded-sm bg-gradient-to-r from-emerald-200 via-emerald-500 to-emerald-900 border border-emerald-700/40 inline-block shrink-0" />
+                          <span>
+                            {lang === "uz"
+                              ? "Davlat YaIM (kam → yuqori)"
+                              : "Country GDP (low → high)"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 flex justify-center shrink-0">
+                            <span className="w-3 h-3 rounded-full bg-emerald-500/45 border border-emerald-600 inline-block" />
+                          </span>
+                          <span>
+                            {lang === "uz"
+                              ? "Shahar aholisi va YaIM"
+                              : "City population & GDP"}
+                          </span>
+                        </div>
+                      </>
                     )}
                     {effectiveActive.includes("culture") && (
                       <>

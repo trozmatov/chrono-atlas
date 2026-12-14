@@ -676,6 +676,7 @@ def test_guest_demo_access_control() -> None:
     assert len(gb["cultural_layers"]["features"]) == 0
     assert len(gb["demographics_points"]["features"]) == 0
     assert gb["alliances"] == []
+    assert gb["gdp_series"] == []
 
     login_res = client.post(
         "/api/auth/login",
@@ -729,6 +730,19 @@ def test_guest_demo_access_control() -> None:
     for al in alliances:
         for mem in al["members"]:
             assert mem["iso"] in world_isos, f"Unknown ISO {mem['iso']} in {al['id']}"
+
+    gdp_series = pb["gdp_series"]
+    assert len(gdp_series) >= 50, f"Expected >=50 GDP countries, got {len(gdp_series)}"
+    gdp_by_iso = {c["iso"]: c for c in gdp_series}
+    for req_iso in ("UZB", "KAZ", "USA", "CHN", "DEU", "JPN", "IND", "RUS"):
+        assert req_iso in gdp_by_iso, f"Missing {req_iso} in gdp_series"
+    for country in gdp_series:
+        assert country["iso"] in world_isos, f"Unknown GDP ISO {country['iso']}"
+        pts = country["points"]
+        assert len(pts) >= 10
+        years = [p[0] for p in pts]
+        assert years == sorted(years) and len(set(years)) == len(years), f"Unsorted years for {country['iso']}"
+        assert all(p[1] > 0 and p[2] > 0 and p[3] > 0 for p in pts), f"Non-positive GDP row for {country['iso']}"
 
     assert client.get("/api/atlas/epochs/epoch_6").status_code == 200
     assert client.get("/api/atlas/epochs/epoch_7").status_code == 200

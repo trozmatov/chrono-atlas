@@ -21,6 +21,7 @@ from app.services.analytical_layers_catalog import (
     get_curated_military_events,
     get_curated_trade_routes,
 )
+from app.services.gdp_catalog import get_curated_gdp_series
 from app.services.rulers_catalog import CURATED_RULERS, fetch_wikidata_rulers
 from app.services.wikipedia_rulers import fetch_wikipedia_rulers
 
@@ -551,6 +552,7 @@ class PlatformStore:
                 "cultural_layers": empty_fc,
                 "demographics_points": empty_fc,
                 "alliances": [],
+                "gdp_series": [],
             }
 
         military_features = [
@@ -658,6 +660,7 @@ class PlatformStore:
             "cultural_layers": {"type": "FeatureCollection", "features": cultural_features},
             "demographics_points": {"type": "FeatureCollection", "features": demographic_features},
             "alliances": get_curated_alliances(),
+            "gdp_series": get_curated_gdp_series(),
         }
 
     def get_polity_inspector(self, slug: str, jdn: int) -> dict[str, Any] | None:

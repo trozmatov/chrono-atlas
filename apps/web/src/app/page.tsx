@@ -23,6 +23,7 @@ import {
   BattlesDirectoryDrawer,
   type BattleDirectoryItem,
 } from "@/components/BattlesDirectoryDrawer";
+import { GdpExplorerDrawer } from "@/components/GdpExplorerDrawer";
 import {
   HistoricalMapView,
   type FocusedMilitaryEvent,
@@ -58,6 +59,8 @@ export default function ChronoAtlasApp() {
     cultureFilter,
     selectedPolitySlug,
     selectedAllianceId,
+    gdpMetric,
+    selectedGdpIso,
     camera,
     pinNoteMode,
     adminDrawMode,
@@ -75,6 +78,8 @@ export default function ChronoAtlasApp() {
     setCultureFilter,
     setSelectedPolitySlug,
     setSelectedAllianceId,
+    setGdpMetric,
+    setSelectedGdpIso,
     setCamera,
     setPendingNoteCoords,
     setAdminDrawMode,
@@ -94,6 +99,7 @@ export default function ChronoAtlasApp() {
   const [layersDockOpen, setLayersDockOpen] = useState(false);
   const [battlesOpen, setBattlesOpen] = useState(false);
   const [alliancesOpen, setAlliancesOpen] = useState(false);
+  const [gdpOpen, setGdpOpen] = useState(false);
   const [compareMenuOpen, setCompareMenuOpen] = useState(false);
   const compareMenuRef = useRef<HTMLDivElement | null>(null);
   const [focusedMilitaryEvent, setFocusedMilitaryEvent] =
@@ -285,6 +291,24 @@ export default function ChronoAtlasApp() {
     if (typeof window !== "undefined" && window.innerWidth < 768) {
       setAlliancesOpen(false);
     }
+  };
+
+  const handleOpenGdp = () => {
+    const nextLayers = activeLayers.filter((l) => l !== "alliances");
+    if (!nextLayers.includes("demographics")) {
+      nextLayers.push("demographics");
+    }
+    setActiveLayers(nextLayers);
+    if (compareMode !== "none") {
+      setCompareMode("none");
+    }
+    if (jdnToDate(primaryJdn).year < 1820) {
+      setPrimaryJdn(dateToJdn(2025, 6, 15));
+    }
+    setLayersDockOpen(false);
+    setBattlesOpen(false);
+    setAlliancesOpen(false);
+    setGdpOpen(true);
   };
 
   const selectedAlliance =
@@ -541,6 +565,7 @@ export default function ChronoAtlasApp() {
           onToggleLayers={() => {
             setBattlesOpen(false);
             setAlliancesOpen(false);
+            setGdpOpen(false);
             setLayersDockOpen((o) => !o);
           }}
           onToggleBattles={() => {
@@ -550,6 +575,7 @@ export default function ChronoAtlasApp() {
             }
             setLayersDockOpen(false);
             setAlliancesOpen(false);
+            setGdpOpen(false);
             setBattlesOpen((o) => !o);
           }}
           onToggleAlliances={() => {
@@ -559,6 +585,7 @@ export default function ChronoAtlasApp() {
             }
             setLayersDockOpen(false);
             setBattlesOpen(false);
+            setGdpOpen(false);
             setAlliancesOpen((o) => !o);
           }}
           onOpenWorkspace={() => {
@@ -639,12 +666,18 @@ export default function ChronoAtlasApp() {
               onSetCultureFilter={setCultureFilter}
               onOpenBattles={() => {
                 setLayersDockOpen(false);
+                setGdpOpen(false);
                 setBattlesOpen(true);
               }}
               onOpenAlliances={() => {
                 setLayersDockOpen(false);
+                setGdpOpen(false);
                 setAlliancesOpen(true);
               }}
+              onOpenGdp={handleOpenGdp}
+              gdpMetric={gdpMetric}
+              onSetGdpMetric={setGdpMetric}
+              totalGdpCountries={bundle?.gdp_series?.length ?? 0}
               onLockedClick={() => router.push("/pro?feature=layers")}
             />
           </div>
@@ -805,6 +838,28 @@ export default function ChronoAtlasApp() {
           />
         )}
 
+        {/* Floating Left-Side Country GDP Evolution Explorer Drawer */}
+        {!isGuest && (
+          <GdpExplorerDrawer
+            open={gdpOpen}
+            onClose={() => setGdpOpen(false)}
+            gdpSeries={bundle?.gdp_series || []}
+            currentYear={jdnToDate(primaryJdn).year}
+            lang={lang}
+            metric={gdpMetric}
+            onMetricChange={setGdpMetric}
+            selectedIso={selectedGdpIso}
+            onSelectIso={setSelectedGdpIso}
+            onJumpYear={(yr) => setPrimaryJdn(dateToJdn(yr, 6, 15))}
+            onFlyToCountry={(center, zoom = 4.1) => {
+              setCamera({ lng: center[0], lat: center[1], zoom });
+              if (typeof window !== "undefined" && window.innerWidth < 768) {
+                setGdpOpen(false);
+              }
+            }}
+          />
+        )}
+
         {/* Floating Top-Center Alliance Expansion Waves Bar */}
         {!isGuest && compareMode === "none" && (
           <AllianceMilestoneBar
@@ -846,6 +901,7 @@ export default function ChronoAtlasApp() {
         onToggleLayers={() => {
           setBattlesOpen(false);
           setAlliancesOpen(false);
+          setGdpOpen(false);
           setLayersDockOpen((o) => !o);
         }}
         onToggleBattles={() => {
@@ -855,6 +911,7 @@ export default function ChronoAtlasApp() {
           }
           setLayersDockOpen(false);
           setAlliancesOpen(false);
+          setGdpOpen(false);
           setBattlesOpen((o) => !o);
         }}
         onToggleAlliances={() => {
@@ -864,6 +921,7 @@ export default function ChronoAtlasApp() {
           }
           setLayersDockOpen(false);
           setBattlesOpen(false);
+          setGdpOpen(false);
           setAlliancesOpen((o) => !o);
         }}
         onOpenWorkspace={() => {

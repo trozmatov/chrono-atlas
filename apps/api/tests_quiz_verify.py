@@ -15,7 +15,7 @@ from app.services.spatial_store import store
 def test_catalog_integrity() -> None:
     cat = load_quiz_catalog()
     regions = {r["id"]: r for r in cat["regions"]}
-    assert len(regions) == 9, f"Expected 9 regions, got {len(regions)}"
+    assert len(regions) == 10, f"Expected 10 regions, got {len(regions)}"
     for expected in [
         "uzbekistan",
         "world",
@@ -26,6 +26,7 @@ def test_catalog_integrity() -> None:
         "south_america",
         "oceania",
         "historical",
+        "alliances",
     ]:
         assert expected in regions, f"Missing region {expected}"
 
@@ -35,10 +36,25 @@ def test_catalog_integrity() -> None:
         assert item["capital_uz"], f"Missing capital for {item['id']}"
         assert item["hint_uz"], f"Missing hint for {item['id']}"
 
-    world_items = [x for x in cat["items"] if x["region"] not in ("uzbekistan", "historical")]
+    world_items = [
+        x for x in cat["items"] if x["region"] not in ("uzbekistan", "historical", "alliances")
+    ]
     assert len(world_items) >= 190, f"Expected >=190 countries, got {len(world_items)}"
     hist_items = [x for x in cat["items"] if x["region"] == "historical"]
     assert len(hist_items) >= 40, f"Expected >=40 historical items, got {len(hist_items)}"
+
+    al_subregions = {s["id"]: s for s in regions["alliances"]["subregions"]}
+    assert len(al_subregions) == 17, f"Expected 17 alliance subregions, got {len(al_subregions)}"
+    for sub_id in ("mixed_riddles", "eu", "nato", "warsaw-pact", "ots", "sco", "brics"):
+        assert sub_id in al_subregions, f"Missing alliance subregion {sub_id}"
+
+    riddle_items = [
+        x for x in cat["items"] if x["region"] == "alliances" and x["subregion"] == "mixed_riddles"
+    ]
+    assert len(riddle_items) == 30, f"Expected 30 alliance riddles, got {len(riddle_items)}"
+    assert len({x["id"] for x in riddle_items}) == 30, "All 30 alliance riddles must use unique ISOs"
+    for rit in riddle_items:
+        assert rit.get("reveal_name_uz"), f"Missing reveal_name_uz for riddle {rit['id']}"
 
 
 def test_quiz_records_and_websocket_lifecycle() -> None:
@@ -724,6 +740,81 @@ def test_guest_demo_access_control() -> None:
     )
 
 
+def test_alliances_quiz_modes() -> None:
+    client = TestClient(app)
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "admin@chronoatlas.org", "password": "ChronoAdmin2026!"},
+    )
+    assert login_res.status_code == 200
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # World room must NEVER pull alliance riddle items
+    world_room = quiz_manager.create_room("world", "all", 40, 20)
+    assert all(q.item["region"] != "alliances" for q in world_room.questions)
+
+    # 1. Mixed riddles Kahoot room + reveal reveals country name instead of riddle text
+    riddle_room_res = client.post(
+        "/api/quiz/rooms",
+        headers=headers,
+        json={
+            "region_id": "alliances",
+            "subregion_id": "mixed_riddles",
+            "question_count": 5,
+            "time_limit": 20,
+        },
+    )
+    assert riddle_room_res.status_code == 200
+    riddle_room = quiz_manager.get_room(riddle_room_res.json()["pin"])
+    assert riddle_room is not None
+    assert len(riddle_room.questions) == 5
+    for q in riddle_room.questions:
+        assert len({m["item_id"] for m in q.markers}) == 4
+    riddle_room.current_index = 0
+    reveal_host = riddle_room._reveal_payload_host()
+    q0 = riddle_room.questions[0]
+    assert reveal_host["correct_name_uz"] == q0.item["reveal_name_uz"]
+    assert reveal_host["correct_name_uz"] != q0.item["name_uz"]
+
+    # 2. Specific alliance Kahoot room (EU) has 4 distinct markers per question
+    eu_room_res = client.post(
+        "/api/quiz/rooms",
+        headers=headers,
+        json={
+            "region_id": "alliances",
+            "subregion_id": "eu",
+            "question_count": 5,
+            "time_limit": 20,
+        },
+    )
+    assert eu_room_res.status_code == 200
+    eu_room = quiz_manager.get_room(eu_room_res.json()["pin"])
+    assert eu_room is not None
+    for q in eu_room.questions:
+        assert len({m["item_id"] for m in q.markers}) == 4
+
+    # 3. Assignment creation for OTS (Turkiy Davlatlar Tashkiloti)
+    assign_res = client.post(
+        "/api/quiz/assignments",
+        headers=headers,
+        json={
+            "title": "TDT Test",
+            "region_id": "alliances",
+            "subregion_id": "ots",
+            "answer_mode": "map_click",
+            "question_count": 5,
+            "time_limit": 20,
+            "max_attempts": 1,
+        },
+    )
+    assert assign_res.status_code == 200
+    created_a = assign_res.json()["assignment"]
+    _, _, qs = build_assignment_questions("alliances", "ots", 5)
+    assert len(qs) == 5
+    client.delete(f"/api/quiz/assignments/{created_a['id']}", headers=headers)
+
+
 if __name__ == "__main__":
     test_catalog_integrity()
     test_distractor_variety()
@@ -732,4 +823,5 @@ if __name__ == "__main__":
     test_assignments_lifecycle()
     test_assignment_pause_early_finish_and_auto_abandon()
     test_guest_demo_access_control()
+    test_alliances_quiz_modes()
     print("ALL QUIZ & WEBSOCKET TESTS PASSED!")

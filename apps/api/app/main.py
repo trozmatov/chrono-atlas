@@ -605,17 +605,30 @@ def get_quiz_assignment_report(
     attempts = store.list_assignment_attempts(
         assignment["id"], completed_only=False, include_answers=True
     )
-    item_meta_map = {
-        it["id"]: it for it in quiz_manager.get_catalog().get("items", [])
+    catalog_items = quiz_manager.get_catalog().get("items", [])
+    item_meta_map: dict[str, dict[str, Any]] = {}
+    for it in catalog_items:
+        # Base country/region items should take precedence for picked_name_uz lookup
+        if it.get("region") != "alliances" or it["id"] not in item_meta_map:
+            item_meta_map[it["id"]] = it
+    scoped_meta_map = {
+        it["id"]: it
+        for it in catalog_items
+        if it.get("region") == assignment.get("region_id")
+        and (
+            assignment.get("subregion_id") in (None, "", "all")
+            or it.get("subregion") == assignment.get("subregion_id")
+        )
     }
 
     by_question: dict[str, dict[str, Any]] = {}
     for att in attempts:
         for ans in att.get("answers") or []:
             picked_id = ans.get("picked_item_id")
+            picked_meta = item_meta_map.get(picked_id) if picked_id else None
             picked_name_uz = (
-                item_meta_map[picked_id]["name_uz"]
-                if picked_id and picked_id in item_meta_map
+                (picked_meta.get("reveal_name_uz") or picked_meta["name_uz"])
+                if picked_meta
                 else None
             )
             ans["picked_name_uz"] = picked_name_uz
@@ -623,7 +636,7 @@ def get_quiz_assignment_report(
             tid = str(ans.get("target_id") or "")
             if not tid:
                 continue
-            meta = item_meta_map.get(tid) or {}
+            meta = scoped_meta_map.get(tid) or item_meta_map.get(tid) or {}
             tname = str(ans.get("target_name_uz") or meta.get("name_uz") or tid)
             cap = str(meta.get("capital_uz") or "")
 
@@ -1079,7 +1092,7 @@ def submit_public_assignment_answer(
         "is_correct": is_correct,
         "gained": gained,
         "correct_item_id": target_item["id"],
-        "correct_name_uz": target_item["name_uz"],
+        "correct_name_uz": target_item.get("reveal_name_uz") or target_item["name_uz"],
         "capital_uz": target_item.get("capital_uz", ""),
         "correct_letter": q.get("correct_letter") if answer_mode == "markers" else None,
         "picked_item_id": req.picked_item_id,

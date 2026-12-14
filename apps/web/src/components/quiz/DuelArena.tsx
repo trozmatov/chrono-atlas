@@ -432,6 +432,10 @@ export function DuelArena({
             side.feedback || roundTimedOut ? side.target.id : null;
           const showWrongId =
             side.feedback && !side.feedback.isCorrect ? side.feedback.pickedId : null;
+          const revealCountry =
+            side.target.reveal_name_uz && side.target.reveal_name_uz !== side.target.name_uz
+              ? side.target.reveal_name_uz
+              : null;
 
           return (
             <div key={side.num} className="relative h-full min-h-0">
@@ -460,12 +464,21 @@ export function DuelArena({
                     </span>
                     <span className="text-[11px] text-slate-300">Xaritadan toping:</span>
                   </div>
-                  <div className="text-xl sm:text-2xl font-black text-white leading-tight">
+                  <div
+                    className={`${
+                      side.target.name_uz.length > 28 ? "text-base sm:text-lg" : "text-xl sm:text-2xl"
+                    } font-black text-white leading-tight`}
+                  >
                     {side.target.name_uz}
                   </div>
                   {region.id === "uzbekistan" && (
                     <div className="text-xs text-amber-300 mt-1 font-medium">
                       Markazi: {side.target.capital_uz} • {side.target.hint_uz}
+                    </div>
+                  )}
+                  {region.id === "alliances" && side.target.capital_uz && (
+                    <div className="text-xs text-sky-300 mt-1 font-medium">
+                      {side.target.capital_uz}
                     </div>
                   )}
                 </div>
@@ -477,17 +490,24 @@ export function DuelArena({
                   {side.feedback?.isCorrect ? (
                     <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600/95 text-white font-bold text-sm shadow-xl border border-emerald-300">
                       <CheckCircle2 className="w-5 h-5" />
-                      <span>To&apos;g&apos;ri! +100 ball</span>
+                      <span>
+                        To&apos;g&apos;ri! +100 ball{revealCountry ? ` (${revealCountry})` : ""}
+                      </span>
                     </div>
                   ) : side.feedback ? (
                     <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-600/95 text-white font-bold text-sm shadow-xl border border-red-300">
                       <XCircle className="w-5 h-5" />
-                      <span>Xato! Siz bosdingiz: {side.feedback.pickedName}</span>
+                      <span>
+                        Xato! Siz bosdingiz: {side.feedback.pickedName}
+                        {revealCountry ? ` • Javob: ${revealCountry}` : ""}
+                      </span>
                     </div>
                   ) : (
                     <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900/95 text-amber-300 font-bold text-sm shadow-xl border border-amber-500/60">
                       <Clock className="w-5 h-5" />
-                      <span>Vaqt tugadi! To&apos;g&apos;ri hudud yashilda ko&apos;rsatildi</span>
+                      <span>
+                        Vaqt tugadi! {revealCountry ? `Javob: ${revealCountry}` : "To'g'ri hudud yashilda ko'rsatildi"}
+                      </span>
                     </div>
                   )}
                 </div>

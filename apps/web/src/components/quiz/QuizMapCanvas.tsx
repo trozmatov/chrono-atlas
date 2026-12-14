@@ -152,6 +152,10 @@ function QuizMapCanvasInner({
         // Historical shows only the selected era polygons cleanly without overlap
         return p.subregion === subregionFilterId;
       }
+      if (regionFilterId === "alliances") {
+        // Show all clean world countries without spoiling alliance membership
+        return true;
+      }
       if (regionFilterId === "world" || regionFilterId === "uzbekistan") {
         if (subregionFilterId !== "all" && p.subregion !== subregionFilterId) return false;
         return true;

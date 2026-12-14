@@ -873,7 +873,13 @@ export function KahootHost({
               {isReveal ? "To'g'ri javob" : "Xaritadan toping"}
             </div>
 
-            <div className="text-2xl sm:text-3xl lg:text-4xl font-black text-white leading-tight tracking-tight flex items-center justify-center gap-2.5 mt-0.5">
+            <div
+              className={`${
+                ((isReveal ? state.correct_name_uz : state.question?.name_uz) || "").length > 28
+                  ? "text-base sm:text-xl lg:text-2xl max-w-xl"
+                  : "text-2xl sm:text-3xl lg:text-4xl"
+              } font-black text-white leading-tight tracking-tight flex items-center justify-center gap-2.5 mt-0.5`}
+            >
               {isReveal && state.correct_letter && correctStyle && (
                 <span
                   className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-sm sm:text-base font-black text-white shadow"
@@ -889,6 +895,11 @@ export function KahootHost({
             {region.id === "uzbekistan" && activeCapital && (
               <div className="text-xs sm:text-sm text-amber-300 font-semibold mt-0.5">
                 Markazi: {activeCapital}
+              </div>
+            )}
+            {region.id === "alliances" && activeCapital && (
+              <div className="text-xs sm:text-sm text-sky-300 font-semibold mt-0.5">
+                {activeCapital}
               </div>
             )}
           </div>

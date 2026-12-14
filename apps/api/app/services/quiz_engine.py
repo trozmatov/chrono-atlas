@@ -17,15 +17,186 @@ from typing import Any
 import anyio
 from fastapi import WebSocket
 
+from app.services.alliances_catalog import get_curated_alliances
+
 CATALOG_PATH = Path(__file__).resolve().parents[1] / "static_data" / "quiz_catalog.json"
 LETTERS = ["A", "B", "C", "D"]
 ALLOWED_REACTIONS = {"👏", "🔥", "🎉", "👑", "💯"}
+_CATALOG_CACHE: dict[str, Any] | None = None
+
+_ALLIANCE_QUIZ_SUBREGIONS: list[tuple[str, str, list[float]]] = [
+    ("eu", "Yevropa Ittifoqi (YEI)", [-12.0, 34.0, 36.0, 71.0]),
+    ("nato", "NATO (32 a'zo)", [-130.0, 24.0, 46.0, 72.0]),
+    ("warsaw-pact", "Varshava shartnomasi", [8.0, 38.0, 95.0, 72.0]),
+    ("triple-entente", "Antanta (I Jahon urushi)", [-125.0, 18.0, 150.0, 72.0]),
+    ("central-powers", "Markaziy davlatlar (1914–1918)", [4.0, 34.0, 46.0, 56.0]),
+    ("ww2-allies", "II Jahon urushi Ittifoqchilari", [-135.0, -45.0, 155.0, 72.0]),
+    ("ww2-axis", "O'q davlatlari (II Jahon urushi)", [4.0, 10.0, 148.0, 62.0]),
+    ("ots", "Turkiy Davlatlar Tashkiloti (TDT)", [15.0, 35.0, 88.0, 56.0]),
+    ("sco", "Shanxay Hamkorlik Tashkiloti (SHHT)", [22.0, 6.0, 136.0, 72.0]),
+    ("cis", "Mustaqil Davlatlar Hamdo'stligi (MDH)", [22.0, 35.0, 145.0, 72.0]),
+    ("brics", "BRICS+", [-75.0, -36.0, 145.0, 70.0]),
+    ("asean", "ASEAN (Janubi-Sharqiy Osiyo)", [92.0, -12.0, 142.0, 29.0]),
+    ("arab-league", "Arab Davlatlari Ligasi", [-18.0, -3.0, 61.0, 38.0]),
+    ("g20", "G20 (Katta Yigirmatalik)", [-130.0, -56.0, 155.0, 72.0]),
+    ("opec", "OPEC (Neft eksportchilari)", [-74.0, -20.0, 62.0, 40.0]),
+    ("mercosur", "MERCOSUR (Janubiy Amerika)", [-82.0, -56.0, -34.0, 13.0]),
+]
+
+_ALLIANCE_RIDDLES: list[tuple[str, str, str]] = [
+    ("GBR", "2020-yilda Brexit orqali Yevropa Ittifoqidan chiqqan davlat", "Yevropa Ittifoqi • Brexit"),
+    ("BEL", "NATO va Yevropa Ittifoqining bosh qarorgohi (Bryussel) joylashgan davlat", "NATO va YEI • Shtab-kvartira"),
+    ("FIN", "2023-yilda NATOning 31-a'zosiga aylangan Shimoliy Yevropa davlati", "NATO • 2023-yil kengayishi"),
+    ("SWE", "2024-yilda NATOning 32-a'zosi bo'lgan Skandinaviya davlati", "NATO • 2024-yil kengayishi"),
+    ("TUR", "1952-yilda Gretsiya bilan birga NATOga qo'shilgan va TDT asoschisi bo'lgan davlat", "NATO (1952) • TDT (2009)"),
+    ("POL", "1955-yilda Varshava shartnomasi imzolangan, 1999-yilda NATOga kirgan davlat", "Varshava shartnomasi → NATO"),
+    ("ALB", "1968-yilda Varshava shartnomasidan rasman chiqib ketgan yagona davlat", "Varshava shartnomasi • 1968"),
+    ("DEU", "1955-yilda NATOga kirishi Varshava shartnomasi tuzilishiga sabab bo'lgan davlat", "NATO (1955) • YEI asoschisi"),
+    ("FRA", "1907-yilda Antanta asoschilaridan biri va 1957-yil Rim shartnomasi ishtirokchisi", "Antanta • YEI • NATO"),
+    ("AUT", "I Jahon urushida Markaziy davlatlar bloki yetakchilaridan biri, hozirda YEI a'zosi", "Markaziy davlatlar (1914) • YEI"),
+    ("ITA", "1915-yilda Uchlar ittifoqini tark etib Antantaga o'tgan, II Jahon urushida O'q davlati", "I va II Jahon urushlari"),
+    ("JPN", "II Jahon urushida Germaniya va Italiya bilan 'O'q davlatlari' blokini tuzgan davlat", "O'q davlatlari • G7 a'zosi"),
+    ("USA", "1949-yilda Vashington shartnomasi bilan NATOga asos solgan davlat", "NATO asoschisi • 1949"),
+    ("RUS", "SHHT, MDH, KXSHT va BRICS asoschi davlatlaridan biri", "BRICS • SHHT • MDH"),
+    ("CHN", "2001-yilda Shanxay Hamkorlik Tashkiloti (SHHT) va 2009-yilda BRICSga asos solgan davlat", "SHHT (2001) • BRICS (2009)"),
+    ("UZB", "2001-yilda SHHTga asos solgan, 2019-yilda Turkiy Davlatlar Tashkilotiga qo'shilgan davlat", "SHHT (2001) • TDT (2019)"),
+    ("KAZ", "2009-yilda Turkiy Davlatlar Tashkilotiga asos solgan va SHHT asoschisi bo'lgan davlat", "TDT • SHHT • YOII"),
+    ("AZE", "2009-yilda Naxchivon bitimi bilan Turkiy Davlatlar Tashkilotiga asos solingan davlat", "TDT • Naxchivon bitimi (2009)"),
+    ("HUN", "Yevropa Ittifoqi va NATO a'zosi, ayni paytda TDTda kuzatuvchi maqomidagi davlat", "YEI • NATO • TDT kuzatuvchisi"),
+    ("IRN", "1960-yilda OPEC asoschisi; 2023-yilda SHHTga va 2024-yilda BRICS+ga qo'shilgan davlat", "OPEC • SHHT • BRICS+"),
+    ("IND", "BRICS asoschisi, 2017-yilda Pokiston bilan birga SHHTga a'zo bo'lgan davlat", "BRICS • SHHT (2017) • G20"),
+    ("BRA", "BRICS va Janubiy Amerikadagi MERCOSUR savdo bloki asoschi davlati", "BRICS • MERCOSUR (1991)"),
+    ("ZAF", "2010-yilda qo'shilib BRIC nomini 'BRICS'ga aylantirgan Afrika davlati", "BRICS (2010) • Afrika Ittifoqi"),
+    ("ETH", "Afrika Ittifoqi bosh qarorgohi (Addis-Abeba) joylashgan va 2024-yilda BRICS+ga kirgan davlat", "Afrika Ittifoqi • BRICS+ (2024)"),
+    ("EGY", "Arab Davlatlari Ligasi bosh qarorgohi (Qohira) joylashgan va BRICS+ a'zosi", "Arab Ligasi (1945) • BRICS+"),
+    ("IDN", "ASEAN bosh qarorgohi (Jakarta) joylashgan va Janubi-Sharqiy Osiyodagi yagona G20 a'zosi", "ASEAN (1967) • G20"),
+    ("SAU", "1960-yilda OPEC va 1969-yilda Islom Hamkorlik Tashkiloti (Jidda) asoschisi bo'lgan davlat", "OPEC • IHT • G20"),
+    ("CHE", "Yevropa Ittifoqiga kirmagan, EFTA a'zosi va Jenevada Millatlar Ligasi markazi bo'lgan davlat", "EFTA • Millatlar Ligasi"),
+    ("HRV", "2013-yilda Yevropa Ittifoqiga eng oxirgi (28-bo'lib) qo'shilgan davlat", "Yevropa Ittifoqi • 2013"),
+    ("BLR", "MDH shtab-kvartirasi (Minsk) joylashgan va 2024-yilda SHHTning 10-a'zosi bo'lgan davlat", "MDH (Minsk) • SHHT (2024)"),
+]
+
+
+def _format_alliance_member_badge(short: str, member: dict[str, Any]) -> str:
+    joined = member["joined"]
+    left = member.get("left")
+    role = member.get("role", "member")
+    if role == "founder" and left:
+        return f"{short} • Asoschi ({joined}–{left})"
+    if role == "founder":
+        return f"{short} • Asoschi davlat ({joined})"
+    if role == "observer":
+        return f"{short} • Kuzatuvchi ({joined}-yildan)"
+    if left:
+        return f"{short} • {joined}–{left} a'zo bo'lgan"
+    return f"{short} • {joined}-yilda qo'shilgan"
+
+
+def _build_alliances_quiz_extension(
+    world_items_by_iso: dict[str, dict[str, Any]],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    riddle_items: list[dict[str, Any]] = []
+    for iso, riddle_text, tag_text in _ALLIANCE_RIDDLES:
+        base = world_items_by_iso.get(iso)
+        if not base:
+            continue
+        riddle_items.append(
+            {
+                "id": iso,
+                "name_uz": riddle_text,
+                "reveal_name_uz": base["name_uz"],
+                "capital_uz": tag_text,
+                "hint_uz": "",
+                "region": "alliances",
+                "subregion": "mixed_riddles",
+                "lng": base["lng"],
+                "lat": base["lat"],
+                "is_small": base.get("is_small", False),
+                "bbox": base["bbox"],
+            }
+        )
+
+    subregions: list[dict[str, Any]] = [
+        {
+            "id": "mixed_riddles",
+            "name_uz": "Aralash: Ittifoqlar topishmoqlari (30)",
+            "count": len(riddle_items),
+            "bbox": [-130.0, -45.0, 150.0, 72.0],
+        }
+    ]
+    alliance_items: list[dict[str, Any]] = list(riddle_items)
+
+    alliances_by_id = {a["id"]: a for a in get_curated_alliances()}
+    for aid, title_uz, sub_bbox in _ALLIANCE_QUIZ_SUBREGIONS:
+        alliance = alliances_by_id.get(aid)
+        if not alliance:
+            continue
+        short_uz = alliance["short_uz"]
+        seen_isos: set[str] = set()
+        member_count = 0
+        for member in alliance["members"]:
+            iso = member["iso"]
+            if iso in seen_isos or iso not in world_items_by_iso:
+                continue
+            seen_isos.add(iso)
+            base = world_items_by_iso[iso]
+            member_count += 1
+            alliance_items.append(
+                {
+                    "id": iso,
+                    "name_uz": base["name_uz"],
+                    "reveal_name_uz": base["name_uz"],
+                    "capital_uz": _format_alliance_member_badge(short_uz, member),
+                    "hint_uz": alliance["name_uz"],
+                    "region": "alliances",
+                    "subregion": aid,
+                    "lng": base["lng"],
+                    "lat": base["lat"],
+                    "is_small": base.get("is_small", False),
+                    "bbox": base["bbox"],
+                }
+            )
+        subregions.append(
+            {
+                "id": aid,
+                "name_uz": title_uz,
+                "count": member_count,
+                "bbox": sub_bbox,
+            }
+        )
+
+    region_def: dict[str, Any] = {
+        "id": "alliances",
+        "name_uz": "Ittifoqlar va Birlashmalar",
+        "description_uz": "YEI, NATO, Varshava, TDT, SHHT, BRICS+ va topishmoqlar",
+        "icon": "alliances",
+        "geojson_url": "/quiz/world.geojson",
+        "question_presets": [5, 10, 15],
+        "count": len(riddle_items),
+        "bbox": [-130.0, -45.0, 150.0, 72.0],
+        "subregions": subregions,
+    }
+    return region_def, alliance_items
 
 
 def load_quiz_catalog() -> dict[str, Any]:
+    global _CATALOG_CACHE
+    if _CATALOG_CACHE is not None:
+        return _CATALOG_CACHE
     if not CATALOG_PATH.exists():
         return {"regions": [], "items": []}
-    return json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    world_items_by_iso = {
+        it["id"]: it
+        for it in data.get("items", [])
+        if it.get("region") not in ("uzbekistan", "historical", "alliances")
+    }
+    alliance_region, alliance_items = _build_alliances_quiz_extension(world_items_by_iso)
+    if all(r.get("id") != "alliances" for r in data.get("regions", [])):
+        data["regions"].append(alliance_region)
+    data["items"].extend(alliance_items)
+    _CATALOG_CACHE = data
+    return _CATALOG_CACHE
 
 
 def _ang_dist(a: dict[str, Any], b: dict[str, Any]) -> float:
@@ -91,7 +262,7 @@ def build_question_markers(
             {
                 "letter": letter,
                 "item_id": item["id"],
-                "name_uz": item["name_uz"],
+                "name_uz": item.get("reveal_name_uz") or item["name_uz"],
                 "lng": item["lng"],
                 "lat": item["lat"],
             }
@@ -118,7 +289,18 @@ def _build_question_set(
 
     all_items = catalog["items"]
     if region_id == "world":
-        pool = [it for it in all_items if it["region"] not in ("uzbekistan", "historical")]
+        pool = [
+            it
+            for it in all_items
+            if it["region"] not in ("uzbekistan", "historical", "alliances")
+        ]
+    elif region_id == "alliances":
+        target_sub = subregion["id"]
+        pool = [
+            it
+            for it in all_items
+            if it["region"] == "alliances" and it["subregion"] == target_sub
+        ]
     elif subregion_id == "all":
         pool = [it for it in all_items if it["region"] == region_id]
     else:
@@ -131,11 +313,23 @@ def _build_question_set(
     if not pool:
         raise ValueError("Tanlangan hududda savollar topilmadi.")
 
-    distractor_pool = (
-        [it for it in all_items if it["region"] not in ("uzbekistan", "historical")]
-        if region_id == "world"
-        else [it for it in all_items if it["region"] == region_id]
-    )
+    if region_id == "world":
+        distractor_pool = [
+            it
+            for it in all_items
+            if it["region"] not in ("uzbekistan", "historical", "alliances")
+        ]
+    elif region_id == "alliances":
+        if subregion["id"] == "mixed_riddles":
+            distractor_pool = [
+                it
+                for it in all_items
+                if it["region"] not in ("uzbekistan", "historical", "alliances")
+            ]
+        else:
+            distractor_pool = pool
+    else:
+        distractor_pool = [it for it in all_items if it["region"] == region_id]
 
     shuffled = list(pool)
     random.shuffle(shuffled)
@@ -400,7 +594,7 @@ class QuizRoom:
             "total_questions": len(self.questions),
             "correct_letter": q.correct_letter,
             "correct_item_id": q.item["id"],
-            "correct_name_uz": q.item["name_uz"],
+            "correct_name_uz": q.item.get("reveal_name_uz") or q.item["name_uz"],
             "capital_uz": q.item.get("capital_uz", ""),
             "distribution": counts,
             "markers": q.markers,
@@ -426,7 +620,7 @@ class QuizRoom:
             "total_questions": len(self.questions),
             "correct_letter": q.correct_letter,
             "correct_item_id": q.item["id"],
-            "correct_name_uz": q.item["name_uz"],
+            "correct_name_uz": q.item.get("reveal_name_uz") or q.item["name_uz"],
             "capital_uz": q.item.get("capital_uz", ""),
             "bbox": q.item.get("bbox"),
             "markers": [

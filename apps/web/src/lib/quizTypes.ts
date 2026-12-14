@@ -22,6 +22,7 @@ export interface QuizRegionDef {
 export interface QuizItemMeta {
   id: string;
   name_uz: string;
+  reveal_name_uz?: string;
   capital_uz: string;
   hint_uz: string;
   region: string;

@@ -11,6 +11,7 @@ import {
   Crown,
   Gamepad2,
   Globe2,
+  Handshake,
   History,
   Lock,
   LogIn,
@@ -49,6 +50,8 @@ function RegionBadgeIcon({ icon }: { icon: string }) {
       return <History className="w-7 h-7 text-amber-400" />;
     case "globe":
       return <Globe2 className="w-7 h-7 text-sky-400" />;
+    case "alliances":
+      return <Handshake className="w-7 h-7 text-sky-400" />;
     default:
       return <Compass className="w-7 h-7 text-indigo-400" />;
   }
@@ -204,7 +207,13 @@ export default function QuizLobbyPage() {
         };
 
       const pool = catalog.items.filter((it) => {
-        if (reg.id === "world") return it.region !== "uzbekistan" && it.region !== "historical";
+        if (reg.id === "world") {
+          return (
+            it.region !== "uzbekistan" &&
+            it.region !== "historical" &&
+            it.region !== "alliances"
+          );
+        }
         if (it.region !== reg.id) return false;
         if (subObj.id !== "all" && it.subregion !== subObj.id) return false;
         return true;
@@ -539,7 +548,9 @@ export default function QuizLobbyPage() {
                             </span>
                           )}
                           <span className="px-3 py-1 rounded-full bg-slate-950 border border-slate-800 text-xs font-bold text-slate-300">
-                            {reg.count} ta hudud
+                            {reg.id === "alliances"
+                              ? `${reg.subregions.length} bo'lim • ${reg.count} topishmoq`
+                              : `${reg.count} ta hudud`}
                           </span>
                         </div>
                       </div>

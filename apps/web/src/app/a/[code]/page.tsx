@@ -950,13 +950,24 @@ export default function StudentAssignmentPage() {
                     : "Xaritadan to'g'ri hudud ustiga bosing"}
                 </span>
               </div>
-              <div className="text-xl sm:text-2xl font-black text-white leading-tight mt-0.5">
+              <div
+                className={`${
+                  (activeQuestion?.name_uz || "").length > 28
+                    ? "text-sm sm:text-lg"
+                    : "text-xl sm:text-2xl"
+                } font-black text-white leading-tight mt-0.5`}
+              >
                 {activeQuestion?.name_uz}
               </div>
               {regionId === "uzbekistan" && activeQuestion?.capital_uz && (
                 <div className="text-xs text-amber-300 font-semibold mt-0.5">
                   Markazi: {activeQuestion.capital_uz}
                   {activeQuestion.hint_uz ? ` • ${activeQuestion.hint_uz}` : ""}
+                </div>
+              )}
+              {regionId === "alliances" && activeQuestion?.capital_uz && (
+                <div className="text-xs text-sky-300 font-semibold mt-0.5">
+                  {activeQuestion.capital_uz}
                 </div>
               )}
             </div>

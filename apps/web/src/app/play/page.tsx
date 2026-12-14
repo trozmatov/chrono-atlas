@@ -889,12 +889,23 @@ function StudentPlayInner() {
                 <div className="text-[10px] uppercase tracking-[0.18em] text-indigo-300 font-bold">
                   Xaritadan toping
                 </div>
-                <div className="text-xl sm:text-2xl font-black text-white leading-tight mt-0.5">
+                <div
+                  className={`${
+                    (playerState.question?.name_uz || "").length > 28
+                      ? "text-sm sm:text-lg"
+                      : "text-xl sm:text-2xl"
+                  } font-black text-white leading-tight mt-0.5`}
+                >
                   {playerState.question?.name_uz}
                 </div>
                 {regionId === "uzbekistan" && playerState.question?.capital_uz && (
                   <div className="text-xs text-amber-300 font-semibold mt-0.5">
                     Markazi: {playerState.question.capital_uz}
+                  </div>
+                )}
+                {regionId === "alliances" && playerState.question?.capital_uz && (
+                  <div className="text-xs text-sky-300 font-semibold mt-0.5">
+                    {playerState.question.capital_uz}
                   </div>
                 )}
               </div>

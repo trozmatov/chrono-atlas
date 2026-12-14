@@ -350,6 +350,7 @@ export default function StudentAssignmentPage() {
 
   const handleNextQuestion = () => {
     if (!bufferedNext) return;
+    vibrateTap();
     setAttempt(bufferedNext);
     setFeedback(null);
     setPickedChoice(null);
@@ -1064,6 +1065,7 @@ export default function StudentAssignmentPage() {
                 candidateIds={!isMarkersMode ? activeQuestion?.candidate_ids || null : null}
                 hoverable={!isMarkersMode && !feedback && !submittingAnswer}
                 compactMarkers={isMarkersMode}
+                showSmallTargets={!isMarkersMode}
                 skipWorldBasemap={regionId === "uzbekistan"}
                 markers={isMarkersMode ? activeQuestion?.markers || [] : []}
                 revealedLetter={

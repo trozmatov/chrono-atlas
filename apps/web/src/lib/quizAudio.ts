@@ -331,22 +331,62 @@ export function stopQuizMusic(): void {
   }
 }
 
-// ==================== MOBILE HAPTIC FEEDBACK (VIBRATION API) ====================
+// ==================== MOBILE HAPTIC FEEDBACK (ANDROID + iOS TAPTIC) ====================
 
-export function vibrateTap(): void {
-  if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
+let iosSwitchLabelEl: HTMLLabelElement | null = null;
+
+function triggerIosSwitchHaptic(): void {
+  if (typeof document === "undefined") return;
   try {
-    navigator.vibrate(25);
+    if (!iosSwitchLabelEl || !iosSwitchLabelEl.isConnected) {
+      const label = document.createElement("label");
+      label.setAttribute("aria-hidden", "true");
+      label.style.position = "fixed";
+      label.style.top = "-100px";
+      label.style.left = "-100px";
+      label.style.width = "1px";
+      label.style.height = "1px";
+      label.style.opacity = "0.01";
+      label.style.pointerEvents = "none";
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.setAttribute("switch", "");
+      label.appendChild(checkbox);
+      document.body.appendChild(label);
+      iosSwitchLabelEl = label;
+    }
+    iosSwitchLabelEl.click();
   } catch {
-    // ignore unsupported browsers
+    // ignore unsupported environments
   }
 }
 
+export function vibrateTap(): void {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(45);
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  triggerIosSwitchHaptic();
+}
+
 export function vibrateReveal(isCorrect: boolean): void {
-  if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
-  try {
-    navigator.vibrate(isCorrect ? [45, 50, 85] : [130, 55, 130]);
-  } catch {
-    // ignore unsupported browsers
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(isCorrect ? [70, 50, 120] : [180, 70, 180]);
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  triggerIosSwitchHaptic();
+  if (!isCorrect && typeof window !== "undefined") {
+    window.setTimeout(() => {
+      triggerIosSwitchHaptic();
+    }, 95);
   }
 }

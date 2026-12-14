@@ -987,6 +987,7 @@ export function KahootHost({
           }
           correctId={isReveal ? state.correct_item_id || null : null}
           hoverable={false}
+          showSmallTargets={false}
           markers={state.markers || []}
           revealedLetter={isReveal ? state.correct_letter || null : null}
         />

@@ -20,6 +20,7 @@ interface QuizMapCanvasProps {
   revealedLetter?: QuizOptionLetter | null;
   compactMarkers?: boolean;
   skipWorldBasemap?: boolean;
+  showSmallTargets?: boolean;
   onPickFeature?: (featureId: string, nameUz: string) => void;
   onPickMarker?: (letter: QuizOptionLetter) => void;
 }
@@ -119,6 +120,7 @@ function QuizMapCanvasInner({
   revealedLetter = null,
   compactMarkers = false,
   skipWorldBasemap = false,
+  showSmallTargets = true,
   onPickFeature,
   onPickMarker,
 }: QuizMapCanvasProps) {
@@ -143,6 +145,9 @@ function QuizMapCanvasInner({
   const candidateIdsRef = useRef(candidateIds);
   candidateIdsRef.current = candidateIds;
   const candidateKey = candidateIds?.join(",") || "";
+  const effectiveShowSmallTargets = showSmallTargets && markers.length === 0;
+  const showSmallTargetsRef = useRef(effectiveShowSmallTargets);
+  showSmallTargetsRef.current = effectiveShowSmallTargets;
   const boundsPad = compactMarkers ? 16 : 28;
   // Build filtered FeatureCollection & small hit-circle Points
   const buildFilteredCollections = () => {
@@ -170,17 +175,26 @@ function QuizMapCanvasInner({
       return true;
     });
 
-    const smallPoints: GeoJSON.Feature[] = filteredFeatures
-      .filter((f) => Boolean(f.properties?.is_small))
-      .map((f) => ({
-        type: "Feature",
-        id: f.id,
-        properties: { ...(f.properties || {}) },
-        geometry: {
-          type: "Point",
-          coordinates: [Number(f.properties?.lng || 0), Number(f.properties?.lat || 0)],
-        },
-      }));
+    const cands = candidateIdsRef.current;
+    const smallPoints: GeoJSON.Feature[] = showSmallTargetsRef.current
+      ? filteredFeatures
+          .filter((f) => {
+            if (!f.properties?.is_small) return false;
+            if (cands && cands.length > 0) {
+              return Boolean(f.properties?.id && cands.includes(String(f.properties.id)));
+            }
+            return true;
+          })
+          .map((f) => ({
+            type: "Feature",
+            id: f.id,
+            properties: { ...(f.properties || {}) },
+            geometry: {
+              type: "Point",
+              coordinates: [Number(f.properties?.lng || 0), Number(f.properties?.lat || 0)],
+            },
+          }))
+      : [];
 
     return {
       polyFc: { type: "FeatureCollection" as const, features: filteredFeatures },
@@ -328,6 +342,9 @@ function QuizMapCanvasInner({
         id: "quiz-small-targets",
         type: "circle",
         source: "quiz-small-pts",
+        layout: {
+          visibility: showSmallTargetsRef.current ? "visible" : "none",
+        },
         paint: {
           "circle-radius": 10,
           "circle-color": "#ffffff",
@@ -345,8 +362,11 @@ function QuizMapCanvasInner({
           }
           return;
         }
+        const queryLayers = showSmallTargetsRef.current
+          ? ["quiz-small-targets", "quiz-polygons-fill"]
+          : ["quiz-polygons-fill"];
         const rawHits = map.queryRenderedFeatures(e.point, {
-          layers: ["quiz-small-targets", "quiz-polygons-fill"],
+          layers: queryLayers,
         });
         const cands = candidateIdsRef.current;
         const hits =
@@ -370,18 +390,20 @@ function QuizMapCanvasInner({
           !cands || cands.length === 0 || cands.includes(idVal);
 
         // Check small circular hit-targets FIRST (so Tashkent City takes precedence over Tashkent Region)
-        const smallHits = map.queryRenderedFeatures(
-          [
-            [e.point.x - 8, e.point.y - 8],
-            [e.point.x + 8, e.point.y + 8],
-          ],
-          { layers: ["quiz-small-targets"] }
-        );
-        if (smallHits.length > 0) {
-          const p = smallHits[0].properties || {};
-          if (p.id && isAllowedHit(String(p.id))) {
-            onPickRef.current(String(p.id), String(p.name_uz || p.id));
-            return;
+        if (showSmallTargetsRef.current) {
+          const smallHits = map.queryRenderedFeatures(
+            [
+              [e.point.x - 8, e.point.y - 8],
+              [e.point.x + 8, e.point.y + 8],
+            ],
+            { layers: ["quiz-small-targets"] }
+          );
+          if (smallHits.length > 0) {
+            const p = smallHits[0].properties || {};
+            if (p.id && isAllowedHit(String(p.id))) {
+              onPickRef.current(String(p.id), String(p.name_uz || p.id));
+              return;
+            }
           }
         }
 
@@ -470,9 +492,32 @@ function QuizMapCanvasInner({
     const { polyFc, smallPtFc } = buildFilteredCollections();
     (map.getSource("quiz-polygons") as GeoJSONSource | undefined)?.setData(polyFc);
     (map.getSource("quiz-small-pts") as GeoJSONSource | undefined)?.setData(smallPtFc);
+    if (map.getLayer("quiz-small-targets")) {
+      map.setLayoutProperty(
+        "quiz-small-targets",
+        "visibility",
+        showSmallTargetsRef.current ? "visible" : "none"
+      );
+    }
     recenterMap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapReady, geojson, regionFilterId, subregionFilterId, bbox[0], bbox[1], bbox[2], bbox[3]]);
+
+  // Refresh small circular target visibility & candidate filtering without forcing map recenter
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const { smallPtFc } = buildFilteredCollections();
+    (map.getSource("quiz-small-pts") as GeoJSONSource | undefined)?.setData(smallPtFc);
+    if (map.getLayer("quiz-small-targets")) {
+      map.setLayoutProperty(
+        "quiz-small-targets",
+        "visibility",
+        showSmallTargetsRef.current ? "visible" : "none"
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, effectiveShowSmallTargets, candidateKey]);
 
   // Update green/red highlight paints
   useEffect(() => {

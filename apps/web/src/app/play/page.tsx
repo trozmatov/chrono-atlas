@@ -996,6 +996,7 @@ function StudentPlayInner() {
                   correctId={isReveal ? playerState.correct_item_id || null : null}
                   hoverable={false}
                   compactMarkers={true}
+                  showSmallTargets={false}
                   skipWorldBasemap={regionId === "uzbekistan"}
                   markers={playerState.markers || []}
                   revealedLetter={isReveal ? playerState.correct_letter || null : null}

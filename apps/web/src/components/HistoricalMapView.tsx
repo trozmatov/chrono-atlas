@@ -15,6 +15,11 @@ import {
   type EpochIndexEntry,
 } from "@/lib/api";
 import {
+  buildEnhancedMilitaryData,
+  createCampaignChevronImage,
+  createCampaignTipImage,
+} from "@/lib/campaignCurves";
+import {
   CARTOGRAPHY_PALETTES,
   createHistoricalBasemapStyle,
 } from "@/lib/historicalBasemap";
@@ -300,6 +305,23 @@ function buildAlliancesGeoJson(
   };
 }
 
+function registerCampaignArrowImages(map: maplibregl.Map, activeTheme: ThemeMode): void {
+  const halo = activeTheme === "light" ? "#fffbeb" : "#0f172a";
+  const fill = activeTheme === "light" ? "#dc2626" : "#f97316";
+
+  const chevron = createCampaignChevronImage(halo, fill);
+  if (chevron) {
+    if (map.hasImage("campaign-chevron")) map.removeImage("campaign-chevron");
+    map.addImage("campaign-chevron", chevron, { pixelRatio: 2 });
+  }
+
+  const tip = createCampaignTipImage(halo, fill);
+  if (tip) {
+    if (map.hasImage("campaign-tip")) map.removeImage("campaign-tip");
+    map.addImage("campaign-tip", tip, { pixelRatio: 2 });
+  }
+}
+
 export function HistoricalMapView({
   instanceId,
   jdn,
@@ -464,7 +486,13 @@ export function HistoricalMapView({
         data: buildCulturalLabelPoints(liveBundle?.cultural_layers),
       });
       map.addSource("trade", { type: "geojson", data: liveBundle?.trade_routes || emptyFc });
-      map.addSource("military", { type: "geojson", data: liveBundle?.military_events || emptyFc });
+      const enhancedMil = buildEnhancedMilitaryData(liveBundle?.military_events || emptyFc);
+      map.addSource("military", { type: "geojson", data: enhancedMil.military });
+      map.addSource("military-campaign-decor", {
+        type: "geojson",
+        data: enhancedMil.campaignDecor,
+      });
+      registerCampaignArrowImages(map, latestStateRef.current.theme);
       map.addSource("demographics", {
         type: "geojson",
         data: liveBundle?.demographics_points || emptyFc,
@@ -752,15 +780,80 @@ export function HistoricalMapView({
         },
       });
 
-      // 5. Military Campaign Vectors & Battle Points
+      // 5. Military Campaign Curved Vectors, Directional Arrows & Battle Points
+      const initTheme = latestStateRef.current.theme;
+      const campaignHalo = initTheme === "light" ? "#fffbeb" : "#0f172a";
+      const campaignColor = initTheme === "light" ? "#dc2626" : "#f97316";
+
+      map.addLayer({
+        id: "military-campaigns-casing",
+        type: "line",
+        source: "military",
+        layout: {
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": campaignHalo,
+          "line-width": 6.2,
+          "line-opacity": 0.72,
+        },
+      });
+
       map.addLayer({
         id: "military-campaigns",
         type: "line",
         source: "military",
+        layout: {
+          "line-cap": "round",
+          "line-join": "round",
+        },
         paint: {
-          "line-color": "#f97316",
-          "line-width": 2.8,
-          "line-dasharray": [1.5, 1.5],
+          "line-color": campaignColor,
+          "line-width": 3.2,
+          "line-opacity": 0.94,
+        },
+      });
+
+      map.addLayer({
+        id: "military-campaigns-arrows",
+        type: "symbol",
+        source: "military",
+        layout: {
+          "symbol-placement": "line",
+          "symbol-spacing": 95,
+          "icon-image": "campaign-chevron",
+          "icon-size": 0.75,
+          "icon-rotation-alignment": "map",
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
+        },
+      });
+
+      map.addLayer({
+        id: "military-campaigns-origins",
+        type: "circle",
+        source: "military-campaign-decor",
+        paint: {
+          "circle-radius": 4.2,
+          "circle-color": "#ffffff",
+          "circle-stroke-color": campaignColor,
+          "circle-stroke-width": 2.2,
+        },
+      });
+
+      map.addLayer({
+        id: "military-campaigns-tips",
+        type: "symbol",
+        source: "military-campaign-decor",
+        layout: {
+          "icon-image": "campaign-tip",
+          "icon-rotate": ["get", "bearing"],
+          "icon-rotation-alignment": "map",
+          "icon-offset": [0, 10],
+          "icon-size": 0.88,
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
         },
       });
 
@@ -990,6 +1083,8 @@ export function HistoricalMapView({
         layers: [
           "military-battles",
           "military-campaigns",
+          "military-campaigns-casing",
+          "military-campaigns-tips",
           "demographics-circles",
           "trade-lines",
           "alliances-fill",
@@ -1048,7 +1143,7 @@ export function HistoricalMapView({
       }
 
       const campaignFeatures = map.queryRenderedFeatures(e.point, {
-        layers: ["military-campaigns"],
+        layers: ["military-campaigns", "military-campaigns-casing", "military-campaigns-tips"],
       });
       if (campaignFeatures.length > 0) {
         const cp = campaignFeatures[0].properties || {};
@@ -1335,6 +1430,28 @@ export function HistoricalMapView({
       );
       map.setPaintProperty("culture-labels", "text-halo-color", p.labelHalo);
     }
+    if (map.getLayer("military-campaigns-casing")) {
+      map.setPaintProperty(
+        "military-campaigns-casing",
+        "line-color",
+        activeTheme === "light" ? "#fffbeb" : "#0f172a"
+      );
+    }
+    if (map.getLayer("military-campaigns")) {
+      map.setPaintProperty(
+        "military-campaigns",
+        "line-color",
+        activeTheme === "light" ? "#dc2626" : "#f97316"
+      );
+    }
+    if (map.getLayer("military-campaigns-origins")) {
+      map.setPaintProperty(
+        "military-campaigns-origins",
+        "circle-stroke-color",
+        activeTheme === "light" ? "#dc2626" : "#f97316"
+      );
+    }
+    registerCampaignArrowImages(map, activeTheme);
     if (map.getLayer("military-battle-labels")) {
       map.setPaintProperty(
         "military-battle-labels",
@@ -1439,7 +1556,11 @@ export function HistoricalMapView({
     setVis("spatial-diff-fill", Boolean(curDiff));
     setVis("spatial-diff-line", Boolean(curDiff));
 
+    setVis("military-campaigns-casing", showMilitary);
     setVis("military-campaigns", showMilitary);
+    setVis("military-campaigns-arrows", showMilitary);
+    setVis("military-campaigns-origins", showMilitary);
+    setVis("military-campaigns-tips", showMilitary);
     setVis("military-battles", showMilitary);
     setVis("military-battle-labels", showMilitary);
     setVis("trade-lines", showTrade);
@@ -1483,9 +1604,17 @@ export function HistoricalMapView({
     map.setFilter("culture-labels", jdnFilter(cur.jdn, cultureExtra));
     map.setFilter("trade-lines", jdnFilter(cur.jdn));
     map.setFilter("demographics-circles", jdnFilter(cur.jdn));
+    const campaignLineFilter = jdnFilter(cur.jdn, ["==", ["geometry-type"], "LineString"]);
+    map.setFilter("military-campaigns-casing", campaignLineFilter);
+    map.setFilter("military-campaigns", campaignLineFilter);
+    map.setFilter("military-campaigns-arrows", campaignLineFilter);
     map.setFilter(
-      "military-campaigns",
-      jdnFilter(cur.jdn, ["==", ["geometry-type"], "LineString"])
+      "military-campaigns-origins",
+      jdnFilter(cur.jdn, ["==", ["get", "kind"], "origin"])
+    );
+    map.setFilter(
+      "military-campaigns-tips",
+      jdnFilter(cur.jdn, ["==", ["get", "kind"], "tip"])
     );
     map.setFilter(
       "military-battles",
@@ -1543,7 +1672,11 @@ export function HistoricalMapView({
       buildCulturalLabelPoints(bundle.cultural_layers)
     );
     (map.getSource("trade") as GeoJSONSource | undefined)?.setData(bundle.trade_routes);
-    (map.getSource("military") as GeoJSONSource | undefined)?.setData(bundle.military_events);
+    const enhancedMil = buildEnhancedMilitaryData(bundle.military_events);
+    (map.getSource("military") as GeoJSONSource | undefined)?.setData(enhancedMil.military);
+    (map.getSource("military-campaign-decor") as GeoJSONSource | undefined)?.setData(
+      enhancedMil.campaignDecor
+    );
     (map.getSource("demographics") as GeoJSONSource | undefined)?.setData(
       bundle.demographics_points
     );

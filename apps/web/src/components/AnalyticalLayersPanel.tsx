@@ -2,7 +2,6 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Building2,
   ChevronDown,
   ChevronUp,
   Compass,
@@ -45,6 +44,7 @@ interface AnalyticalLayersPanelProps {
 
 interface LayerDef {
   id: LayerId;
+  group: "base" | "overlay";
   labelKey:
     | "layerPolities"
     | "layerMilitary"
@@ -63,6 +63,7 @@ interface LayerDef {
 const LAYER_DEFS: LayerDef[] = [
   {
     id: "polities",
+    group: "base",
     labelKey: "layerPolities",
     dot: "#2563eb",
     switchBg: "bg-blue-600",
@@ -75,7 +76,36 @@ const LAYER_DEFS: LayerDef[] = [
     Icon: Landmark,
   },
   {
+    id: "demographics",
+    group: "base",
+    labelKey: "layerDemographics",
+    dot: "#059669",
+    switchBg: "bg-emerald-600",
+    activeCardCls:
+      "bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/70",
+    iconBgCls:
+      "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400",
+    badgeCls:
+      "bg-emerald-100/80 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300",
+    Icon: TrendingUp,
+  },
+  {
+    id: "alliances",
+    group: "base",
+    labelKey: "layerAlliances",
+    dot: "#0284c7",
+    switchBg: "bg-sky-600",
+    activeCardCls:
+      "bg-sky-50/90 dark:bg-sky-950/35 border-sky-200 dark:border-sky-800/70",
+    iconBgCls:
+      "bg-sky-100 dark:bg-sky-900/50 text-sky-600 dark:text-sky-400",
+    badgeCls:
+      "bg-sky-100/80 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300",
+    Icon: Handshake,
+  },
+  {
     id: "military",
+    group: "overlay",
     labelKey: "layerMilitary",
     dot: "#dc2626",
     switchBg: "bg-red-600",
@@ -89,6 +119,7 @@ const LAYER_DEFS: LayerDef[] = [
   },
   {
     id: "trade",
+    group: "overlay",
     labelKey: "layerTrade",
     dot: "#d97706",
     switchBg: "bg-amber-600",
@@ -101,20 +132,8 @@ const LAYER_DEFS: LayerDef[] = [
     Icon: Compass,
   },
   {
-    id: "demographics",
-    labelKey: "layerDemographics",
-    dot: "#059669",
-    switchBg: "bg-emerald-600",
-    activeCardCls:
-      "bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/70",
-    iconBgCls:
-      "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400",
-    badgeCls:
-      "bg-emerald-100/80 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300",
-    Icon: Building2,
-  },
-  {
     id: "culture",
+    group: "overlay",
     labelKey: "layerCulture",
     dot: "#9333ea",
     switchBg: "bg-purple-600",
@@ -125,19 +144,6 @@ const LAYER_DEFS: LayerDef[] = [
     badgeCls:
       "bg-purple-100/80 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300",
     Icon: Globe2,
-  },
-  {
-    id: "alliances",
-    labelKey: "layerAlliances",
-    dot: "#0284c7",
-    switchBg: "bg-sky-600",
-    activeCardCls:
-      "bg-sky-50/90 dark:bg-sky-950/35 border-sky-200 dark:border-sky-800/70",
-    iconBgCls:
-      "bg-sky-100 dark:bg-sky-900/50 text-sky-600 dark:text-sky-400",
-    badgeCls:
-      "bg-sky-100/80 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300",
-    Icon: Handshake,
   },
 ];
 
@@ -165,7 +171,7 @@ const PRESETS: PresetDef[] = [
   },
   {
     id: "economy",
-    labelUz: "Iqtisod",
+    labelUz: "Iqtisodiyot",
     labelEn: "Economy",
     layers: ["trade", "demographics"],
   },
@@ -229,7 +235,7 @@ export function AnalyticalLayersPanel({
       return Number(p.start_jdn) <= jdn && Number(p.end_jdn) >= jdn;
     }).length;
 
-    const demographics = (bundle?.demographics_points?.features || []).filter(
+    const demoCities = (bundle?.demographics_points?.features || []).filter(
       (f) => {
         const p = f.properties || {};
         return Number(p.start_jdn) <= jdn && Number(p.end_jdn) >= jdn;
@@ -254,6 +260,8 @@ export function AnalyticalLayersPanel({
         : cultActive.length;
 
     const currentYear = jdnToDate(jdn).year;
+    const demographics =
+      currentYear >= 1820 && totalGdpCountries > 0 ? totalGdpCountries : demoCities;
     const allAlliances = bundle?.alliances || [];
     const alliances = allAlliances.filter(
       (a) =>
@@ -273,7 +281,7 @@ export function AnalyticalLayersPanel({
       alliances,
       totalAlliances: allAlliances.length,
     };
-  }, [bundle, jdn, cultureFilter]);
+  }, [bundle, jdn, cultureFilter, totalGdpCountries]);
 
   const effectiveActive = useMemo(
     () =>
@@ -283,8 +291,251 @@ export function AnalyticalLayersPanel({
 
   if (!open) return null;
 
+  const renderLayerCard = (def: LayerDef) => {
+    const locked = isGuest && def.id !== "polities";
+    const checked = !locked && effectiveActive.includes(def.id);
+    const isSolo =
+      checked &&
+      effectiveActive.length === 1 &&
+      effectiveActive[0] === def.id;
+    const Icon = def.Icon;
+    const countVal = counts[def.id];
+
+    return (
+      <div
+        key={def.id}
+        className={`rounded-xl border transition-all ${
+          checked
+            ? def.activeCardCls
+            : "bg-slate-50/70 dark:bg-slate-900/50 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700"
+        }`}
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            if (locked) {
+              onLockedClick();
+              return;
+            }
+            onToggleLayer(def.id);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              if (locked) onLockedClick();
+              else onToggleLayer(def.id);
+            }
+          }}
+          className={`group flex items-center justify-between gap-2 px-2.5 py-2 cursor-pointer select-none ${
+            locked ? "opacity-75 hover:opacity-100" : ""
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span
+              className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition ${
+                checked
+                  ? def.iconBgCls
+                  : "bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+            </span>
+            <div className="min-w-0 flex-1 flex items-center gap-1.5">
+              <span
+                className={`text-xs font-semibold whitespace-nowrap ${
+                  checked
+                    ? "text-slate-900 dark:text-white"
+                    : "text-slate-700 dark:text-slate-300"
+                }`}
+              >
+                {t(lang, def.labelKey)}
+              </span>
+              {!locked && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
+                    checked
+                      ? def.badgeCls
+                      : countVal === 0
+                      ? "bg-slate-200/50 dark:bg-slate-800/60 text-slate-400 dark:text-slate-600 opacity-60"
+                      : "bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
+                  }`}
+                >
+                  {countVal}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!locked && !isSolo && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSetActiveLayers([def.id]);
+                }}
+                title={
+                  lang === "uz"
+                    ? "Faqat shu qatlamni ko'rsatish"
+                    : "Show only this layer"
+                }
+                className="opacity-0 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 rounded bg-white/90 dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700 text-[9px] font-bold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition"
+              >
+                {lang === "uz" ? "Faqat" : "Only"}
+              </button>
+            )}
+
+            {locked ? (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[9px] font-bold text-amber-700 dark:text-amber-300">
+                <Lock className="w-2.5 h-2.5" />
+                Pro
+              </span>
+            ) : (
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                  checked
+                    ? def.switchBg
+                    : "bg-slate-300 dark:bg-slate-700"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                    checked ? "translate-x-3.5" : "translate-x-0.5"
+                  }`}
+                />
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Smart Expand: contextual sub-controls appear ONLY when active */}
+        {def.id === "military" && !locked && checked && (
+          <div className="px-2.5 pb-2 pt-0.5">
+            <button
+              type="button"
+              onClick={onOpenBattles}
+              className="w-full flex items-center justify-between gap-1.5 py-1 px-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 hover:bg-red-600 hover:text-white dark:hover:bg-red-600 border border-red-200 dark:border-red-900/60 text-[11px] font-bold text-red-700 dark:text-red-300 transition"
+            >
+              <span className="flex items-center gap-1.5">
+                <Swords className="w-3 h-3" />
+                {lang === "uz"
+                  ? `Barcha janglar (${counts.totalBattles})`
+                  : `All Battles (${counts.totalBattles})`}
+              </span>
+              <span>→</span>
+            </button>
+          </div>
+        )}
+
+        {def.id === "demographics" && !locked && checked && (
+          <div className="px-2.5 pb-2 pt-0.5 space-y-1.5">
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-white/85 dark:bg-slate-900/90 border border-emerald-200/80 dark:border-emerald-900/60">
+              <button
+                type="button"
+                onClick={() => onSetGdpMetric("gdp_b")}
+                className={`flex-1 py-1 px-1 rounded-md text-[10px] font-semibold transition ${
+                  gdpMetric === "gdp_b"
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                {lang === "uz" ? "Umumiy YaIM" : "Total GDP"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetGdpMetric("per_capita")}
+                className={`flex-1 py-1 px-1 rounded-md text-[10px] font-semibold transition ${
+                  gdpMetric === "per_capita"
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                {lang === "uz" ? "Jon boshiga" : "Per Capita"}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenGdp}
+              className="w-full flex items-center justify-between gap-1.5 py-1 px-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 hover:bg-emerald-600 hover:text-white dark:hover:bg-emerald-600 border border-emerald-200 dark:border-emerald-900/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 transition"
+            >
+              <span className="flex items-center gap-1.5">
+                <TrendingUp className="w-3 h-3" />
+                {lang === "uz"
+                  ? `YaIM dinamikasi (${totalGdpCountries} davlat)`
+                  : `GDP Dynamics (${totalGdpCountries})`}
+              </span>
+              <span>→</span>
+            </button>
+          </div>
+        )}
+
+        {def.id === "culture" && !locked && checked && (
+          <div className="px-2.5 pb-2 pt-0.5">
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-white/85 dark:bg-slate-900/90 border border-purple-200/80 dark:border-purple-900/60">
+              {(
+                [
+                  [
+                    "all",
+                    lang === "uz" ? "Barchasi" : "All",
+                    counts.religionCount + counts.languageCount,
+                  ],
+                  [
+                    "religion",
+                    lang === "uz" ? "Dinlar" : "Religions",
+                    counts.religionCount,
+                  ],
+                  [
+                    "language",
+                    lang === "uz" ? "Tillar" : "Languages",
+                    counts.languageCount,
+                  ],
+                ] as [CultureFilter, string, number][]
+              ).map(([val, label, subCount]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onSetCultureFilter(val)}
+                  className={`flex-1 py-1 px-1 rounded-md text-[10px] font-semibold transition ${
+                    cultureFilter === val
+                      ? "bg-purple-600 text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  {label} ({subCount})
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {def.id === "alliances" && !locked && checked && (
+          <div className="px-2.5 pb-2 pt-0.5">
+            <button
+              type="button"
+              onClick={onOpenAlliances}
+              className="w-full flex items-center justify-between gap-1.5 py-1 px-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 hover:bg-sky-600 hover:text-white dark:hover:bg-sky-600 border border-sky-200 dark:border-sky-900/60 text-[11px] font-bold text-sky-700 dark:text-sky-300 transition"
+            >
+              <span className="flex items-center gap-1.5">
+                <Handshake className="w-3 h-3" />
+                {lang === "uz"
+                  ? `Barcha ittifoqlar (${counts.totalAlliances})`
+                  : `All Alliances (${counts.totalAlliances})`}
+              </span>
+              <span>→</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const baseDefs = LAYER_DEFS.filter((d) => d.group === "base");
+  const overlayDefs = LAYER_DEFS.filter((d) => d.group === "overlay");
+
   return (
-    <div className="w-full md:w-72 bg-white/95 dark:bg-slate-950/92 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+    <div className="w-full md:w-[316px] bg-white/95 dark:bg-slate-950/92 backdrop-blur-xl border border-slate-300/90 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
       <div className="md:hidden flex justify-center pt-1.5 bg-slate-50/80 dark:bg-slate-900/60">
         <span className="w-9 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
       </div>
@@ -339,252 +590,20 @@ export function AnalyticalLayersPanel({
             })}
           </div>
 
-          {/* Interactive Layer Cards */}
+          {/* Group 1: Base Map Modes */}
           <div className="space-y-1.5">
-            {LAYER_DEFS.map((def) => {
-              const locked = isGuest && def.id !== "polities";
-              const checked = !locked && effectiveActive.includes(def.id);
-              const isSolo =
-                checked &&
-                effectiveActive.length === 1 &&
-                effectiveActive[0] === def.id;
-              const Icon = def.Icon;
-              const countVal = counts[def.id];
+            <div className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              {lang === "uz" ? "Asosiy xarita" : "Base Map"}
+            </div>
+            {baseDefs.map(renderLayerCard)}
+          </div>
 
-              return (
-                <div
-                  key={def.id}
-                  className={`rounded-xl border transition-all ${
-                    checked
-                      ? def.activeCardCls
-                      : "bg-slate-50/70 dark:bg-slate-900/50 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700"
-                  }`}
-                >
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      if (locked) {
-                        onLockedClick();
-                        return;
-                      }
-                      onToggleLayer(def.id);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        if (locked) onLockedClick();
-                        else onToggleLayer(def.id);
-                      }
-                    }}
-                    className={`group flex items-center justify-between gap-2 px-2.5 py-2 cursor-pointer select-none ${
-                      locked ? "opacity-75 hover:opacity-100" : ""
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition ${
-                          checked
-                            ? def.iconBgCls
-                            : "bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`text-xs font-semibold truncate ${
-                              checked
-                                ? "text-slate-900 dark:text-white"
-                                : "text-slate-700 dark:text-slate-300"
-                            }`}
-                          >
-                            {t(lang, def.labelKey)}
-                          </span>
-                          {!locked && (
-                            <span
-                              className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
-                                checked
-                                  ? def.badgeCls
-                                  : "bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                              }`}
-                            >
-                              {countVal}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {!locked && !isSolo && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSetActiveLayers([def.id]);
-                          }}
-                          title={
-                            lang === "uz"
-                              ? "Faqat shu qatlamni ko'rsatish"
-                              : "Show only this layer"
-                          }
-                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 rounded bg-white/90 dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700 text-[9px] font-bold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition"
-                        >
-                          {lang === "uz" ? "Faqat" : "Only"}
-                        </button>
-                      )}
-
-                      {locked ? (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[9px] font-bold text-amber-700 dark:text-amber-300">
-                          <Lock className="w-2.5 h-2.5" />
-                          Pro
-                        </span>
-                      ) : (
-                        <span
-                          aria-hidden="true"
-                          className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                            checked
-                              ? def.switchBg
-                              : "bg-slate-300 dark:bg-slate-700"
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
-                              checked ? "translate-x-3.5" : "translate-x-0.5"
-                            }`}
-                          />
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Nested contextual control under Military */}
-                  {def.id === "military" && !locked && (
-                    <div className="px-2.5 pb-2 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={onOpenBattles}
-                        className="w-full flex items-center justify-between gap-1.5 py-1 px-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 hover:bg-red-600 hover:text-white dark:hover:bg-red-600 border border-red-200 dark:border-red-900/60 text-[11px] font-bold text-red-700 dark:text-red-300 transition"
-                      >
-                        <span className="flex items-center gap-1.5">
-                          <Swords className="w-3 h-3" />
-                          {lang === "uz"
-                            ? `Barcha janglar (${counts.totalBattles})`
-                            : `All Battles (${counts.totalBattles})`}
-                        </span>
-                        <span>→</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Nested contextual control under Demographics / GDP */}
-                  {def.id === "demographics" && !locked && (
-                    <div className="px-2.5 pb-2 pt-0.5 space-y-1.5">
-                      {checked && (
-                        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-white/85 dark:bg-slate-900/90 border border-emerald-200/80 dark:border-emerald-900/60">
-                          <button
-                            type="button"
-                            onClick={() => onSetGdpMetric("gdp_b")}
-                            className={`flex-1 py-1 px-1 rounded-md text-[10px] font-semibold transition ${
-                              gdpMetric === "gdp_b"
-                                ? "bg-emerald-600 text-white shadow-sm"
-                                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                            }`}
-                          >
-                            {lang === "uz" ? "Umumiy YaIM" : "Total GDP"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onSetGdpMetric("per_capita")}
-                            className={`flex-1 py-1 px-1 rounded-md text-[10px] font-semibold transition ${
-                              gdpMetric === "per_capita"
-                                ? "bg-emerald-600 text-white shadow-sm"
-                                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                            }`}
-                          >
-                            {lang === "uz" ? "Jon boshiga" : "Per Capita"}
-                          </button>
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        onClick={onOpenGdp}
-                        className="w-full flex items-center justify-between gap-1.5 py-1 px-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 hover:bg-emerald-600 hover:text-white dark:hover:bg-emerald-600 border border-emerald-200 dark:border-emerald-900/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 transition"
-                      >
-                        <span className="flex items-center gap-1.5">
-                          <TrendingUp className="w-3 h-3" />
-                          {lang === "uz"
-                            ? `YaIM dinamikasi (${totalGdpCountries} davlat)`
-                            : `GDP Dynamics (${totalGdpCountries})`}
-                        </span>
-                        <span>→</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Nested contextual control under Culture */}
-                  {def.id === "culture" && !locked && checked && (
-                    <div className="px-2.5 pb-2 pt-0.5">
-                      <div className="flex items-center gap-1 p-0.5 rounded-lg bg-white/85 dark:bg-slate-900/90 border border-purple-200/80 dark:border-purple-900/60">
-                        {(
-                          [
-                            [
-                              "all",
-                              lang === "uz" ? "Barchasi" : "All",
-                              counts.religionCount + counts.languageCount,
-                            ],
-                            [
-                              "religion",
-                              lang === "uz" ? "Dinlar" : "Religions",
-                              counts.religionCount,
-                            ],
-                            [
-                              "language",
-                              lang === "uz" ? "Tillar" : "Languages",
-                              counts.languageCount,
-                            ],
-                          ] as [CultureFilter, string, number][]
-                        ).map(([val, label, subCount]) => (
-                          <button
-                            key={val}
-                            type="button"
-                            onClick={() => onSetCultureFilter(val)}
-                            className={`flex-1 py-1 px-1 rounded-md text-[10px] font-semibold transition ${
-                              cultureFilter === val
-                                ? "bg-purple-600 text-white shadow-sm"
-                                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                            }`}
-                          >
-                            {label} ({subCount})
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Nested contextual control under Alliances */}
-                  {def.id === "alliances" && !locked && (
-                    <div className="px-2.5 pb-2 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={onOpenAlliances}
-                        className="w-full flex items-center justify-between gap-1.5 py-1 px-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 hover:bg-sky-600 hover:text-white dark:hover:bg-sky-600 border border-sky-200 dark:border-sky-900/60 text-[11px] font-bold text-sky-700 dark:text-sky-300 transition"
-                      >
-                        <span className="flex items-center gap-1.5">
-                          <Handshake className="w-3 h-3" />
-                          {lang === "uz"
-                            ? `Barcha ittifoqlar (${counts.totalAlliances})`
-                            : `All Alliances (${counts.totalAlliances})`}
-                        </span>
-                        <span>→</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+          {/* Group 2: Overlays */}
+          <div className="space-y-1.5">
+            <div className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              {lang === "uz" ? "Ustki qatlamlar" : "Overlays"}
+            </div>
+            {overlayDefs.map(renderLayerCard)}
           </div>
 
           {/* Smart Collapsible Contextual Legend */}

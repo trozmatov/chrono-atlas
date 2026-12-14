@@ -562,6 +562,7 @@ export default function ChronoAtlasApp() {
           layersOpen={layersDockOpen}
           battlesOpen={battlesOpen}
           alliancesOpen={alliancesOpen}
+          gdpOpen={gdpOpen}
           onToggleLayers={() => {
             setBattlesOpen(false);
             setAlliancesOpen(false);
@@ -587,6 +588,17 @@ export default function ChronoAtlasApp() {
             setBattlesOpen(false);
             setGdpOpen(false);
             setAlliancesOpen((o) => !o);
+          }}
+          onToggleGdp={() => {
+            if (isGuest) {
+              router.push("/pro?feature=layers");
+              return;
+            }
+            if (gdpOpen) {
+              setGdpOpen(false);
+            } else {
+              handleOpenGdp();
+            }
           }}
           onOpenWorkspace={() => {
             if (isGuest) {
@@ -898,6 +910,7 @@ export default function ChronoAtlasApp() {
         layersOpen={layersDockOpen}
         battlesOpen={battlesOpen}
         alliancesOpen={alliancesOpen}
+        gdpOpen={gdpOpen}
         onToggleLayers={() => {
           setBattlesOpen(false);
           setAlliancesOpen(false);
@@ -923,6 +936,17 @@ export default function ChronoAtlasApp() {
           setBattlesOpen(false);
           setGdpOpen(false);
           setAlliancesOpen((o) => !o);
+        }}
+        onToggleGdp={() => {
+          if (isGuest) {
+            router.push("/pro?feature=layers");
+            return;
+          }
+          if (gdpOpen) {
+            setGdpOpen(false);
+          } else {
+            handleOpenGdp();
+          }
         }}
         onOpenWorkspace={() => {
           if (isGuest) {

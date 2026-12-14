@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   Sun,
   Swords,
+  TrendingUp,
 } from "lucide-react";
 import { t } from "@/lib/i18n";
 import type { Language } from "@/lib/jdn";
@@ -31,9 +32,11 @@ interface LeftToolRailProps {
   layersOpen: boolean;
   battlesOpen: boolean;
   alliancesOpen: boolean;
+  gdpOpen: boolean;
   onToggleLayers: () => void;
   onToggleBattles: () => void;
   onToggleAlliances: () => void;
+  onToggleGdp: () => void;
   onOpenWorkspace: () => void;
   onOpenAdmin: () => void;
   onToggleTheme: () => void;
@@ -71,9 +74,11 @@ export function LeftToolRail({
   layersOpen,
   battlesOpen,
   alliancesOpen,
+  gdpOpen,
   onToggleLayers,
   onToggleBattles,
   onToggleAlliances,
+  onToggleGdp,
   onOpenWorkspace,
   onOpenAdmin,
   onToggleTheme,
@@ -134,11 +139,11 @@ export function LeftToolRail({
           </button>
         </RailTooltip>
 
-        <RailTooltip label={isUz ? "Ittifoqlar va birlashmalar" : "Alliances & Blocs"}>
+        <RailTooltip label={isUz ? "Ittifoqlar" : "Alliances"}>
           <button
             type="button"
             onClick={onToggleAlliances}
-            aria-label={isUz ? "Ittifoqlar va birlashmalar" : "Alliances & Blocs"}
+            aria-label={isUz ? "Ittifoqlar" : "Alliances"}
             className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition ${
               alliancesOpen && !isGuest
                 ? "bg-sky-600 text-white shadow-sm ring-2 ring-sky-500/30"
@@ -146,6 +151,26 @@ export function LeftToolRail({
             }`}
           >
             <Handshake className="w-[18px] h-[18px]" />
+            {isGuest && (
+              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-100 dark:bg-amber-950 border border-amber-400 flex items-center justify-center">
+                <Lock className="w-2.5 h-2.5 text-amber-600 dark:text-amber-400" />
+              </span>
+            )}
+          </button>
+        </RailTooltip>
+
+        <RailTooltip label={isUz ? "Iqtisodiyot (YaIM)" : "Economy (GDP)"}>
+          <button
+            type="button"
+            onClick={onToggleGdp}
+            aria-label={isUz ? "Iqtisodiyot (YaIM)" : "Economy (GDP)"}
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition ${
+              gdpOpen && !isGuest
+                ? "bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-500/30"
+                : "bg-slate-100 dark:bg-slate-800/80 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+            }`}
+          >
+            <TrendingUp className="w-[18px] h-[18px]" />
             {isGuest && (
               <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-100 dark:bg-amber-950 border border-amber-400 flex items-center justify-center">
                 <Lock className="w-2.5 h-2.5 text-amber-600 dark:text-amber-400" />
@@ -281,9 +306,11 @@ export function MobileBottomNav({
   layersOpen,
   battlesOpen,
   alliancesOpen,
+  gdpOpen,
   onToggleLayers,
   onToggleBattles,
   onToggleAlliances,
+  onToggleGdp,
   onOpenWorkspace,
   onOpenAdmin,
   onToggleTheme,
@@ -429,6 +456,25 @@ export function MobileBottomNav({
               <span className="flex items-center gap-2">
                 <Handshake className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                 <span>{isUz ? "Ittifoqlar" : "Alliances"}</span>
+              </span>
+              {isGuest && <Lock className="w-3 h-3 text-amber-500" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onToggleGdp();
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold ${
+                gdpOpen && !isGuest
+                  ? "bg-emerald-600/15 text-emerald-700 dark:text-emerald-300"
+                  : "hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>{isUz ? "Iqtisodiyot (YaIM)" : "Economy (GDP)"}</span>
               </span>
               {isGuest && <Lock className="w-3 h-3 text-amber-500" />}
             </button>

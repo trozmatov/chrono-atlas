@@ -30,7 +30,11 @@ ETL_DATASET_PATH = ETL_OUTPUT_DIR / "historical_atlas_db.json"
 ETL_TERR_BY_SLUG_PATH = ETL_OUTPUT_DIR / "territories_by_slug.json"
 ETL_EPOCHS_DIR = ETL_OUTPUT_DIR / "epochs"
 
-STATE_DIR = Path(os.getenv("CHRONOATLAS_DATA_DIR", str(ROOT_DIR / "apps" / "api" / "data")))
+_EXPLICIT_DATA_DIR = (
+    os.getenv("CHRONOATLAS_DATA_DIR") or os.getenv("RAILWAY_VOLUME_MOUNT_PATH") or ""
+).strip()
+STATE_DIR = Path(_EXPLICIT_DATA_DIR or str(ROOT_DIR / "apps" / "api" / "data"))
+IS_PERSISTENT_STORAGE = bool(_EXPLICIT_DATA_DIR)
 SQLITE_PATH = STATE_DIR / "platform_state.sqlite3"
 OVERRIDES_PATH = STATE_DIR / "admin_overrides.json"
 
@@ -312,6 +316,54 @@ class PlatformStore:
             "preferred_lang": preferred_lang,
             "created_at": now,
         }
+
+    def get_storage_status(self) -> dict[str, Any]:
+        return {
+            "is_persistent": IS_PERSISTENT_STORAGE,
+            "data_dir": str(STATE_DIR),
+            "sqlite_path": str(SQLITE_PATH),
+        }
+
+    def update_user(
+        self,
+        user_id: str,
+        role: str | None = None,
+        password: str | None = None,
+        is_active: bool | None = None,
+    ) -> dict[str, Any] | None:
+        sets: list[str] = []
+        vals: list[Any] = []
+        if role is not None:
+            sets.append("role = ?")
+            vals.append(role)
+        if password is not None:
+            sets.append("password_hash = ?")
+            vals.append(hash_password(password))
+        if is_active is not None:
+            sets.append("is_active = ?")
+            vals.append(1 if is_active else 0)
+
+        with self._connect() as conn:
+            if sets:
+                vals.append(user_id)
+                cur = conn.execute(
+                    f"UPDATE users SET {', '.join(sets)} WHERE id = ?",
+                    tuple(vals),
+                )
+                if cur.rowcount == 0:
+                    return None
+                conn.commit()
+            row = conn.execute(
+                "SELECT id, email, full_name, institution, role, is_active, preferred_lang, created_at FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_user(self, user_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            conn.commit()
+            return cur.rowcount > 0
 
     # ---------------- Atlas Dataset, Epoch Chunks & Overrides ----------------
 

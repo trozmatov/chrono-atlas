@@ -18,6 +18,12 @@ class UserCreateRequest(BaseModel):
     preferred_lang: Literal["uz", "en"] = "uz"
 
 
+class UserUpdateRequest(BaseModel):
+    role: Optional[Literal["researcher", "curator", "admin"]] = None
+    password: Optional[str] = Field(default=None, min_length=8)
+    is_active: Optional[bool] = None
+
+
 class BookmarkCreateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     primary_jdn: int

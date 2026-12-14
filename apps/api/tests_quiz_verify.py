@@ -888,6 +888,84 @@ def test_alliances_quiz_modes() -> None:
     client.delete(f"/api/quiz/assignments/{odd_assign['id']}", headers=headers)
 
 
+def test_admin_user_management() -> None:
+    client = TestClient(app)
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "admin@chronoatlas.org", "password": "ChronoAdmin2026!"},
+    )
+    assert login_res.status_code == 200
+    admin_data = login_res.json()
+    headers = {"Authorization": f"Bearer {admin_data['access_token']}"}
+    admin_id = admin_data["user"]["id"]
+
+    # 1. List users + storage status metadata
+    list_res = client.get("/api/admin/users", headers=headers)
+    assert list_res.status_code == 200
+    list_body = list_res.json()
+    assert isinstance(list_body["storage"]["is_persistent"], bool)
+    assert list_body["storage"]["data_dir"]
+
+    # Ensure clean slate if leftover exists
+    for existing in list_body["users"]:
+        if existing["email"] == "temp_member@test.uz":
+            client.delete(f"/api/admin/users/{existing['id']}", headers=headers)
+
+    # 2. Create user
+    create_res = client.post(
+        "/api/admin/users",
+        headers=headers,
+        json={
+            "email": "temp_member@test.uz",
+            "full_name": "Temp Member",
+            "institution": "Test Institute",
+            "password": "OldPass123!",
+            "role": "researcher",
+            "preferred_lang": "uz",
+        },
+    )
+    assert create_res.status_code == 200
+    uid = create_res.json()["user"]["id"]
+
+    # 3. Update role & password
+    patch_res = client.patch(
+        f"/api/admin/users/{uid}",
+        headers=headers,
+        json={"role": "curator", "password": "NewPass456!"},
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["user"]["role"] == "curator"
+
+    new_login = client.post(
+        "/api/auth/login",
+        json={"email": "temp_member@test.uz", "password": "NewPass456!"},
+    )
+    assert new_login.status_code == 200
+    assert new_login.json()["user"]["role"] == "curator"
+
+    # 4. Self-delete & self-demote protection
+    assert client.delete(f"/api/admin/users/{admin_id}", headers=headers).status_code == 400
+    assert (
+        client.patch(
+            f"/api/admin/users/{admin_id}",
+            headers=headers,
+            json={"role": "researcher"},
+        ).status_code
+        == 400
+    )
+
+    # 5. Delete temp user & confirm login is rejected
+    del_res = client.delete(f"/api/admin/users/{uid}", headers=headers)
+    assert del_res.status_code == 200
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"email": "temp_member@test.uz", "password": "NewPass456!"},
+        ).status_code
+        == 401
+    )
+
+
 if __name__ == "__main__":
     test_catalog_integrity()
     test_distractor_variety()
@@ -897,4 +975,5 @@ if __name__ == "__main__":
     test_assignment_pause_early_finish_and_auto_abandon()
     test_guest_demo_access_control()
     test_alliances_quiz_modes()
+    test_admin_user_management()
     print("ALL QUIZ & WEBSOCKET TESTS PASSED!")

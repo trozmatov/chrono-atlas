@@ -1,7 +1,16 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, PenTool, UserPlus, X } from "lucide-react";
+import {
+  CheckCircle2,
+  HardDrive,
+  KeyRound,
+  PenTool,
+  ShieldAlert,
+  Trash2,
+  UserPlus,
+  X,
+} from "lucide-react";
 import { apiFetch, type AuthUser } from "@/lib/api";
 import { dateToJdn, formatJdnLabel } from "@/lib/jdn";
 import { useAtlasStore } from "@/store/useAtlasStore";
@@ -30,6 +39,7 @@ export function AdminCuratorModal({
 }: AdminCuratorModalProps) {
   const {
     token,
+    user: currentUser,
     lang,
     adminVertices,
     setAdminDrawMode,
@@ -56,6 +66,16 @@ export function AdminCuratorModal({
 
   const [tickets, setTickets] = useState<FeedbackTicket[]>([]);
   const [users, setUsers] = useState<AuthUser[]>([]);
+  const [storageStatus, setStorageStatus] = useState<{
+    is_persistent: boolean;
+    data_dir: string;
+  } | null>(null);
+  const [userNotice, setUserNotice] = useState<string | null>(null);
+  const [userError, setUserError] = useState<string | null>(null);
+  const [editingPassUserId, setEditingPassUserId] = useState<string | null>(null);
+  const [editPassValue, setEditPassValue] = useState("");
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [newEmail, setNewEmail] = useState("");
   const [newName, setNewName] = useState("");
   const [newInst, setNewInst] = useState("");
@@ -66,10 +86,14 @@ export function AdminCuratorModal({
     if (!token) return;
     const [fbRes, usrRes] = await Promise.all([
       apiFetch<{ tickets: FeedbackTicket[] }>("/admin/feedback", token),
-      apiFetch<{ users: AuthUser[] }>("/admin/users", token),
+      apiFetch<{
+        users: AuthUser[];
+        storage?: { is_persistent: boolean; data_dir: string };
+      }>("/admin/users", token),
     ]);
     setTickets(fbRes.tickets);
     setUsers(usrRes.users);
+    if (usrRes.storage) setStorageStatus(usrRes.storage);
   };
 
   useEffect(() => {
@@ -129,22 +153,94 @@ export function AdminCuratorModal({
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) return;
-    await apiFetch("/admin/users", token, {
-      method: "POST",
-      body: JSON.stringify({
-        email: newEmail,
-        full_name: newName,
-        institution: newInst,
-        password: newPass,
-        role: newRole,
-        preferred_lang: lang,
-      }),
-    });
-    setNewEmail("");
-    setNewName("");
-    setNewInst("");
-    setNewPass("");
-    loadAdminData();
+    setUserError(null);
+    setUserNotice(null);
+    try {
+      await apiFetch("/admin/users", token, {
+        method: "POST",
+        body: JSON.stringify({
+          email: newEmail,
+          full_name: newName,
+          institution: newInst,
+          password: newPass,
+          role: newRole,
+          preferred_lang: lang,
+        }),
+      });
+      setNewEmail("");
+      setNewName("");
+      setNewInst("");
+      setNewPass("");
+      setUserNotice("✓ Yangi a'zo muvaffaqiyatli qo'shildi.");
+      await loadAdminData();
+    } catch (err: unknown) {
+      setUserError(err instanceof Error ? err.message : "A'zo qo'shishda xatolik yuz berdi.");
+    }
+  };
+
+  const handleUpdateUserRole = async (
+    targetUser: AuthUser,
+    roleVal: "researcher" | "curator" | "admin"
+  ) => {
+    if (!token || targetUser.role === roleVal) return;
+    setBusyUserId(targetUser.id);
+    setUserError(null);
+    setUserNotice(null);
+    try {
+      await apiFetch(`/admin/users/${targetUser.id}`, token, {
+        method: "PATCH",
+        body: JSON.stringify({ role: roleVal }),
+      });
+      setUserNotice(`✓ ${targetUser.full_name} roli "${roleVal}" ga o'zgartirildi.`);
+      await loadAdminData();
+    } catch (err: unknown) {
+      setUserError(err instanceof Error ? err.message : "Rolni yangilab bo'lmadi.");
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleResetPassword = async (targetUser: AuthUser) => {
+    if (!token) return;
+    if (editPassValue.length < 8) {
+      setUserError("Parol kamida 8 ta belgidan iborat bo'lishi kerak.");
+      return;
+    }
+    setBusyUserId(targetUser.id);
+    setUserError(null);
+    setUserNotice(null);
+    try {
+      await apiFetch(`/admin/users/${targetUser.id}`, token, {
+        method: "PATCH",
+        body: JSON.stringify({ password: editPassValue }),
+      });
+      setEditingPassUserId(null);
+      setEditPassValue("");
+      setUserNotice(`✓ ${targetUser.full_name} paroli yangilandi.`);
+    } catch (err: unknown) {
+      setUserError(err instanceof Error ? err.message : "Parolni yangilab bo'lmadi.");
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleDeleteUser = async (targetUser: AuthUser) => {
+    if (!token) return;
+    setBusyUserId(targetUser.id);
+    setUserError(null);
+    setUserNotice(null);
+    try {
+      await apiFetch(`/admin/users/${targetUser.id}`, token, {
+        method: "DELETE",
+      });
+      setConfirmDeleteUserId(null);
+      setUserNotice(`✓ ${targetUser.full_name} (${targetUser.email}) o'chirildi.`);
+      await loadAdminData();
+    } catch (err: unknown) {
+      setUserError(err instanceof Error ? err.message : "A'zoni o'chirib bo'lmadi.");
+    } finally {
+      setBusyUserId(null);
+    }
   };
 
   return (
@@ -420,9 +516,50 @@ export function AdminCuratorModal({
 
           {tab === "users" && (
             <div className="space-y-4">
+              {storageStatus && (
+                <div
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border ${
+                    storageStatus.is_persistent
+                      ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500/40 text-emerald-800 dark:text-emerald-200"
+                      : "bg-amber-50 dark:bg-amber-950/40 border-amber-500/40 text-amber-800 dark:text-amber-200"
+                  }`}
+                >
+                  {storageStatus.is_persistent ? (
+                    <HardDrive className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  )}
+                  <div className="leading-relaxed">
+                    {storageStatus.is_persistent ? (
+                      <>
+                        <strong>✓ Doimiy disk ulangan</strong> (<code>{storageStatus.data_dir}</code>) —
+                        deploy paytida a&apos;zolar va topshiriqlar saqlanib qoladi.
+                      </>
+                    ) : (
+                      <>
+                        <strong>⚠ Vaqtinchalik disk</strong> (<code>{storageStatus.data_dir}</code>) —
+                        Railway&apos;da <code>/data</code> Volume ulanmaguncha qayta deploy&apos;da yangi
+                        a&apos;zolar o&apos;chib ketishi mumkin.
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {userError && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-500/40 text-red-700 dark:text-red-200 font-medium">
+                  {userError}
+                </div>
+              )}
+              {userNotice && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-500/40 text-emerald-800 dark:text-emerald-200 font-medium">
+                  {userNotice}
+                </div>
+              )}
+
               <form
                 onSubmit={handleCreateUser}
-                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 grid grid-cols-5 gap-2.5 items-end"
+                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end"
               >
                 <div>
                   <label className="block text-slate-500 dark:text-slate-400 mb-1">Email</label>
@@ -476,6 +613,7 @@ export function AdminCuratorModal({
                   </select>
                   <button
                     type="submit"
+                    title="A'zo qo'shish"
                     className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold flex items-center gap-1"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
@@ -484,25 +622,143 @@ export function AdminCuratorModal({
               </form>
 
               <div className="space-y-1.5">
-                {users.map((u) => (
-                  <div
-                    key={u.id}
-                    className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
-                  >
-                    <div>
-                      <span className="font-semibold text-slate-900 dark:text-white">
-                        {u.full_name}
-                      </span>{" "}
-                      <span className="text-slate-500 dark:text-slate-400">({u.email})</span>
-                      {u.institution && (
-                        <span className="text-slate-500 ml-2">• {u.institution}</span>
+                {users.map((u) => {
+                  const isSelf = u.id === currentUser?.id;
+                  const isBusy = busyUserId === u.id;
+                  const isEditingPass = editingPassUserId === u.id;
+                  const isConfirmingDelete = confirmDeleteUserId === u.id;
+                  return (
+                    <div
+                      key={u.id}
+                      className="px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {u.full_name}
+                          </span>
+                          {isSelf && (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                              Siz
+                            </span>
+                          )}{" "}
+                          <span className="text-slate-500 dark:text-slate-400">({u.email})</span>
+                          {u.institution && (
+                            <span className="text-slate-500 ml-2">• {u.institution}</span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <select
+                            disabled={isSelf || isBusy}
+                            value={u.role}
+                            onChange={(e) =>
+                              void handleUpdateUserRole(
+                                u,
+                                e.target.value as "researcher" | "curator" | "admin"
+                              )
+                            }
+                            aria-label={`${u.full_name} roli`}
+                            className="uppercase text-[10px] font-bold px-2 py-1 rounded bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/30 disabled:opacity-60"
+                          >
+                            <option value="researcher">RESEARCHER</option>
+                            <option value="curator">CURATOR</option>
+                            <option value="admin">ADMIN</option>
+                          </select>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setEditingPassUserId(isEditingPass ? null : u.id);
+                              setEditPassValue("");
+                              setConfirmDeleteUserId(null);
+                            }}
+                            title="Parolni yangilash"
+                            className={`p-1.5 rounded border transition ${
+                              isEditingPass
+                                ? "bg-indigo-600 text-white border-indigo-500"
+                                : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            }`}
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                          </button>
+
+                          {!isSelf && (
+                            isConfirmingDelete ? (
+                              <div className="flex items-center gap-1 pl-1">
+                                <span className="text-[11px] font-semibold text-red-600 dark:text-red-400">
+                                  O&apos;chirish?
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleDeleteUser(u)}
+                                  className="px-2 py-1 rounded bg-red-600 hover:bg-red-500 text-white font-bold text-[11px] disabled:opacity-50"
+                                >
+                                  Ha
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setConfirmDeleteUserId(null)}
+                                  className="px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-[11px]"
+                                >
+                                  Yo&apos;q
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  setConfirmDeleteUserId(u.id);
+                                  setEditingPassUserId(null);
+                                }}
+                                title="A'zoni o'chirish"
+                                className="p-1.5 rounded bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/60 hover:bg-red-100 dark:hover:bg-red-900/60 disabled:opacity-50 transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </div>
+
+                      {isEditingPass && (
+                        <div className="flex items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                          <input
+                            type="password"
+                            minLength={8}
+                            value={editPassValue}
+                            onChange={(e) => setEditPassValue(e.target.value)}
+                            placeholder="Yangi parol (kamida 8 belgi)"
+                            className="flex-1 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-slate-900 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleResetPassword(u)}
+                            className="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold disabled:opacity-50"
+                          >
+                            Saqlash
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setEditingPassUserId(null);
+                              setEditPassValue("");
+                            }}
+                            className="px-2.5 py-1.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                          >
+                            Bekor
+                          </button>
+                        </div>
                       )}
                     </div>
-                    <span className="uppercase text-[10px] font-bold px-2 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
-                      {u.role}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

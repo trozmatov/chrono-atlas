@@ -44,6 +44,7 @@ from app.schemas import (
     QuizRoomCreateRequest,
     TerritoryUpsertRequest,
     UserCreateRequest,
+    UserUpdateRequest,
 )
 from app.services.quiz_engine import build_assignment_questions, quiz_manager
 from app.services.spatial_store import store
@@ -260,7 +261,10 @@ def admin_upsert_territory(
 
 @app.get("/api/admin/users")
 def admin_list_users(_admin: dict[str, Any] = Depends(require_admin_or_curator)) -> dict[str, Any]:
-    return {"users": store.list_users()}
+    return {
+        "users": store.list_users(),
+        "storage": store.get_storage_status(),
+    }
 
 
 @app.post("/api/admin/users")
@@ -280,6 +284,42 @@ def admin_create_user(
     except sqlite3.IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Bu email allaqachon ro'yxatdan o'tgan.") from exc
     return {"user": created}
+
+
+@app.patch("/api/admin/users/{user_id}")
+def admin_update_user(
+    user_id: str,
+    req: UserUpdateRequest,
+    admin: dict[str, Any] = Depends(require_admin_or_curator),
+) -> dict[str, Any]:
+    if user_id == admin["id"] and (
+        (req.role is not None and req.role != admin["role"]) or req.is_active is False
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="O'z hisobingiz rolini pasaytira olmaysiz yoki bloklay olmaysiz.",
+        )
+    updated = store.update_user(
+        user_id=user_id,
+        role=req.role,
+        password=req.password,
+        is_active=req.is_active,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Foydalanuvchi topilmadi.")
+    return {"user": updated}
+
+
+@app.delete("/api/admin/users/{user_id}")
+def admin_delete_user(
+    user_id: str,
+    admin: dict[str, Any] = Depends(require_admin_or_curator),
+) -> dict[str, Any]:
+    if user_id == admin["id"]:
+        raise HTTPException(status_code=400, detail="O'z hisobingizni o'chira olmaysiz.")
+    if not store.delete_user(user_id):
+        raise HTTPException(status_code=404, detail="Foydalanuvchi topilmadi.")
+    return {"ok": True}
 
 
 # ---------------- Interactive Map Quiz (1v1 Records & Kahoot WebSocket) ----------------

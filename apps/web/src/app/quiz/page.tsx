@@ -23,9 +23,11 @@ import {
   X,
 } from "lucide-react";
 import { LoginModal } from "@/components/LoginModal";
+import { ProCountdownBadge } from "@/components/ProCountdownBadge";
 import { AssignmentsManager } from "@/components/quiz/AssignmentsManager";
 import { DuelArena } from "@/components/quiz/DuelArena";
 import { KahootHost } from "@/components/quiz/KahootHost";
+import { useProAccess } from "@/hooks/useProAccess";
 import { API_BASE, apiFetch, type AuthUser } from "@/lib/api";
 import {
   DEMO_ALLOWED_QUIZ_REGIONS,
@@ -130,7 +132,7 @@ export default function QuizLobbyPage() {
   }, [setAuth]);
 
   const refreshAssignments = async (authToken = token) => {
-    if (!authToken) return;
+    if (!authToken && !freeProActive) return;
     try {
       const res = await apiFetch<{ assignments: QuizAssignmentSummary[] }>(
         "/quiz/assignments",
@@ -142,7 +144,9 @@ export default function QuizLobbyPage() {
     }
   };
 
-  const isGuest = !token || !user;
+  const { freeProActive, remainingSeconds } = useProAccess();
+  const isLoggedIn = Boolean(token && user);
+  const isGuest = !isLoggedIn && !freeProActive;
 
   useEffect(() => {
     fetch(`${API_BASE}/quiz/catalog`)
@@ -156,7 +160,7 @@ export default function QuizLobbyPage() {
   }, []);
 
   useEffect(() => {
-    if (!token) {
+    if (!token && !freeProActive) {
       setRecords({});
       setAssignments([]);
       return;
@@ -167,7 +171,7 @@ export default function QuizLobbyPage() {
 
     void refreshAssignments(token);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+  }, [token, freeProActive]);
 
   const loadGeoJson = async (url: string): Promise<GeoJSON.FeatureCollection> => {
     if (geojsonCache[url]) return geojsonCache[url];
@@ -251,7 +255,7 @@ export default function QuizLobbyPage() {
   };
 
   const startKahootRoom = async (reg: QuizRegionDef, subId: string, qCount: number) => {
-    if (!token) return;
+    if (!token && !freeProActive) return;
     setStarting(true);
     setStartError(null);
     try {
@@ -292,7 +296,7 @@ export default function QuizLobbyPage() {
   };
 
   const createAssignment = async (reg: QuizRegionDef, subId: string, qCount: number) => {
-    if (!token) return;
+    if (!token && !freeProActive) return;
     setStarting(true);
     setStartError(null);
     try {
@@ -466,15 +470,19 @@ export default function QuizLobbyPage() {
             O&apos;quvchi sahifasi (/play) ↗
           </Link>
 
-          {isGuest && (
+          {!isLoggedIn && (
             <>
-              <Link
-                href="/pro"
-                className="flex items-center gap-1 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-xs font-bold text-amber-300 transition"
-              >
-                <Crown className="w-3.5 h-3.5" />
-                <span>Pro versiya</span>
-              </Link>
+              {freeProActive ? (
+                <ProCountdownBadge remainingSeconds={remainingSeconds} />
+              ) : (
+                <Link
+                  href="/pro"
+                  className="flex items-center gap-1 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-xs font-bold text-amber-300 transition"
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  <span>Pro versiya</span>
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={() => setLoginOpen(true)}
@@ -494,7 +502,7 @@ export default function QuizLobbyPage() {
           mainTab === "assignments" && !isGuest ? "max-w-[1440px]" : "max-w-7xl"
         }`}
       >
-        {mainTab === "assignments" && token ? (
+        {mainTab === "assignments" && !isGuest ? (
           <AssignmentsManager
             token={token}
             assignments={assignments}

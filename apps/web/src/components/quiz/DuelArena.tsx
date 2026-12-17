@@ -14,6 +14,7 @@ import {
   VolumeX,
   XCircle,
 } from "lucide-react";
+import { useProAccess } from "@/hooks/useProAccess";
 import { apiFetch } from "@/lib/api";
 import {
   playCorrect,
@@ -68,6 +69,8 @@ export function DuelArena({
   onReplay,
   onBackToLobby,
 }: DuelArenaProps) {
+  const { freeProActive } = useProAccess();
+  const canSaveRecord = Boolean(token || freeProActive);
   const p1Questions = useMemo(() => shuffleArray(questions), [questions]);
   const p2Questions = useMemo(() => {
     const s = shuffleArray(questions);
@@ -162,7 +165,7 @@ export function DuelArena({
         ? player1Name
         : player2Name;
 
-    if (topScore > 0 && token) {
+    if (topScore > 0 && canSaveRecord) {
       apiFetch<{
         record: {
           region_id: string;
@@ -323,7 +326,7 @@ export function DuelArena({
             </button>
           </div>
 
-          {!token && (
+          {!canSaveRecord && (
             <div className="pt-2 border-t border-slate-800 text-xs text-slate-400">
               Demo rejimda rekordlar saqlanmaydi •{" "}
               <Link href="/pro" className="text-amber-300 font-bold hover:underline">

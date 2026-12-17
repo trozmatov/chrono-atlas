@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import {
   CheckCircle2,
+  Clock,
+  Crown,
   HardDrive,
   KeyRound,
   PenTool,
@@ -11,7 +13,8 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import { apiFetch, type AuthUser } from "@/lib/api";
+import { formatCountdown } from "@/hooks/useProAccess";
+import { apiFetch, type AuthUser, type PlatformAccessState } from "@/lib/api";
 import { dateToJdn, formatJdnLabel } from "@/lib/jdn";
 import { useAtlasStore } from "@/store/useAtlasStore";
 
@@ -48,7 +51,18 @@ export function AdminCuratorModal({
     setSelectedPolitySlug,
   } = useAtlasStore();
 
-  const [tab, setTab] = useState<"gis" | "tickets" | "users">("gis");
+  const [tab, setTab] = useState<"gis" | "tickets" | "users" | "pro">("gis");
+  const [adminProStatus, setAdminProStatus] = useState<PlatformAccessState | null>(null);
+  const [proEnabled, setProEnabled] = useState(true);
+  const [proUntilLocal, setProUntilLocal] = useState("");
+  const [promoTitleUz, setPromoTitleUz] = useState("");
+  const [contactTelegram, setContactTelegram] = useState("");
+  const [contactPhone, setContactPhone] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [contactChannel, setContactChannel] = useState("");
+  const [proBusy, setProBusy] = useState(false);
+  const [proNotice, setProNotice] = useState<string | null>(null);
+  const [proError, setProError] = useState<string | null>(null);
   const [politySlug, setPolitySlug] = useState("khanate-of-khiva");
   const [nameUz, setNameUz] = useState("Xiva xonligi (Xorazm)");
   const [nameEn, setNameEn] = useState("Khanate of Khiva");
@@ -82,18 +96,69 @@ export function AdminCuratorModal({
   const [newPass, setNewPass] = useState("");
   const [newRole, setNewRole] = useState<"researcher" | "curator" | "admin">("researcher");
 
+  const toLocalDatetimeInput = (iso: string | null | undefined): string => {
+    if (!iso) return "";
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return "";
+    const d = new Date(ms);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+      d.getHours()
+    )}:${pad(d.getMinutes())}`;
+  };
+
+  const applyProStatusToForm = (data: PlatformAccessState) => {
+    setAdminProStatus(data);
+    setProEnabled(data.free_pro_enabled);
+    setProUntilLocal(toLocalDatetimeInput(data.free_pro_until));
+    setPromoTitleUz(data.promo_title_uz || "");
+    setContactTelegram(data.contact?.telegram_handle || "");
+    setContactPhone(data.contact?.phone || "");
+    setContactEmail(data.contact?.email || "");
+    setContactChannel(data.contact?.channel_handle || "");
+  };
+
   const loadAdminData = async () => {
     if (!token) return;
-    const [fbRes, usrRes] = await Promise.all([
+    const [fbRes, usrRes, proRes] = await Promise.all([
       apiFetch<{ tickets: FeedbackTicket[] }>("/admin/feedback", token),
       apiFetch<{
         users: AuthUser[];
         storage?: { is_persistent: boolean; data_dir: string };
       }>("/admin/users", token),
+      apiFetch<PlatformAccessState>("/admin/platform/access", token),
     ]);
     setTickets(fbRes.tickets);
     setUsers(usrRes.users);
     if (usrRes.storage) setStorageStatus(usrRes.storage);
+    applyProStatusToForm(proRes);
+  };
+
+  const handleUpdateProAccess = async (
+    payload: Record<string, unknown>,
+    successText: string
+  ) => {
+    if (!token) return;
+    setProBusy(true);
+    setProError(null);
+    setProNotice(null);
+    try {
+      const updated = await apiFetch<PlatformAccessState>(
+        "/admin/platform/access",
+        token,
+        {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        }
+      );
+      applyProStatusToForm(updated);
+      useAtlasStore.getState().setProAccess(updated);
+      setProNotice(successText);
+    } catch (err: unknown) {
+      setProError(err instanceof Error ? err.message : "Sozlamalarni saqlab bo'lmadi.");
+    } finally {
+      setProBusy(false);
+    }
   };
 
   useEffect(() => {
@@ -280,6 +345,18 @@ export function AdminCuratorModal({
               }`}
             >
               Yopiq Platforma A&apos;zolari ({users.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("pro")}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+                tab === "pro"
+                  ? "bg-amber-600 text-white"
+                  : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+              }`}
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>Pro &amp; Kontakt</span>
             </button>
           </div>
           <button
@@ -760,6 +837,218 @@ export function AdminCuratorModal({
                   );
                 })}
               </div>
+            </div>
+          )}
+          {tab === "pro" && (
+            <div className="space-y-4">
+              {adminProStatus && (
+                <div
+                  className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                    adminProStatus.free_pro_active
+                      ? "bg-emerald-500/10 border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+                      : "bg-slate-100 dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <Clock className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold">
+                        {adminProStatus.free_pro_active
+                          ? `Bepul Pro ochiq • Qoldi: ${
+                              formatCountdown(adminProStatus.remaining_seconds, "uz").long
+                            }`
+                          : "Bepul Pro muddati yopiq (hozir Freemium + Kontakt rejimi)"}
+                      </div>
+                      {adminProStatus.free_pro_until && (
+                        <div className="text-[11px] opacity-80 mt-0.5">
+                          Tugash vaqti:{" "}
+                          {new Date(adminProStatus.free_pro_until).toLocaleString("uz-UZ")}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={proBusy}
+                  onClick={() =>
+                    void handleUpdateProAccess(
+                      { grant_days: 3 },
+                      "✓ Bepul Pro kirish 3 kunga (72 soat) qayta ochildi!"
+                    )
+                  }
+                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-50"
+                >
+                  3 kunga ochish (72 soat)
+                </button>
+                <button
+                  type="button"
+                  disabled={proBusy}
+                  onClick={() =>
+                    void handleUpdateProAccess(
+                      { extend_hours: 24 },
+                      "✓ Muddat +24 soatga uzaytirildi!"
+                    )
+                  }
+                  className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold disabled:opacity-50"
+                >
+                  +1 kun uzaytirish
+                </button>
+                <button
+                  type="button"
+                  disabled={proBusy}
+                  onClick={() =>
+                    void handleUpdateProAccess(
+                      { free_pro_enabled: false },
+                      "✓ Bepul Pro yopildi — endi Freemium va Kontakt ma'lumotlari ko'rinadi."
+                    )
+                  }
+                  className="px-3.5 py-2 rounded-lg bg-red-600/90 hover:bg-red-500 text-white font-bold disabled:opacity-50"
+                >
+                  Hozir yopish (Freemium)
+                </button>
+              </div>
+
+              {proError && (
+                <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/40 text-red-700 dark:text-red-300 font-semibold">
+                  {proError}
+                </div>
+              )}
+              {proNotice && (
+                <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-semibold">
+                  {proNotice}
+                </div>
+              )}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const isoUntil = proUntilLocal
+                    ? new Date(proUntilLocal).toISOString()
+                    : null;
+                  void handleUpdateProAccess(
+                    {
+                      free_pro_enabled: proEnabled,
+                      free_pro_until: isoUntil,
+                      promo_title_uz: promoTitleUz.trim() || undefined,
+                      contact: {
+                        telegram_handle: contactTelegram,
+                        telegram_url: "",
+                        phone: contactPhone,
+                        email: contactEmail,
+                        channel_handle: contactChannel,
+                        channel_url: "",
+                      },
+                    },
+                    "✓ Pro taymer va bog'lanish ma'lumotlari saqlandi!"
+                  );
+                }}
+                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-4"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="flex items-center gap-2 sm:col-span-2 font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={proEnabled}
+                      onChange={(e) => setProEnabled(e.target.checked)}
+                      className="rounded border-slate-400"
+                    />
+                    <span>Bepul Pro taymer faol (o&apos;quvchilar va mehmonlar uchun ochiq)</span>
+                  </label>
+
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 mb-1">
+                      Tugash sanasi va vaqti
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={proUntilLocal}
+                      onChange={(e) => setProUntilLocal(e.target.value)}
+                      className="w-full rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2 text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 mb-1">
+                      Banner sarlavhasi (O&apos;zbekcha)
+                    </label>
+                    <input
+                      type="text"
+                      value={promoTitleUz}
+                      onChange={(e) => setPromoTitleUz(e.target.value)}
+                      placeholder="3 kunlik bepul Pro kirish ochiq!"
+                      className="w-full rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2.5">
+                  <div className="font-bold text-slate-800 dark:text-slate-200">
+                    Bog&apos;lanish ma&apos;lumotlari (3 kundan keyin /pro sahifasida ko&apos;rinadi)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-500 dark:text-slate-400 mb-1">
+                        Telegram Admin (@username)
+                      </label>
+                      <input
+                        type="text"
+                        value={contactTelegram}
+                        onChange={(e) => setContactTelegram(e.target.value)}
+                        placeholder="@username"
+                        className="w-full rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-500 dark:text-slate-400 mb-1">
+                        Telefon raqami
+                      </label>
+                      <input
+                        type="text"
+                        value={contactPhone}
+                        onChange={(e) => setContactPhone(e.target.value)}
+                        placeholder="+998 90 ..."
+                        className="w-full rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-500 dark:text-slate-400 mb-1">
+                        Email manzil
+                      </label>
+                      <input
+                        type="email"
+                        value={contactEmail}
+                        onChange={(e) => setContactEmail(e.target.value)}
+                        placeholder="info@tarixiy-xarita.uz"
+                        className="w-full rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-500 dark:text-slate-400 mb-1">
+                        Telegram kanal (@kanal)
+                      </label>
+                      <input
+                        type="text"
+                        value={contactChannel}
+                        onChange={(e) => setContactChannel(e.target.value)}
+                        placeholder="@chronoatlas_uz"
+                        className="w-full rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={proBusy}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold disabled:opacity-50"
+                >
+                  {proBusy ? "Saqlanmoqda..." : "Saqlash"}
+                </button>
+              </form>
             </div>
           )}
         </div>

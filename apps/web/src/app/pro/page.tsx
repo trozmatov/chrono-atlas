@@ -7,9 +7,11 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  Clock,
   Crown,
   Gamepad2,
   Globe2,
+  Lock,
   LogIn,
   Mail,
   MessageCircle,
@@ -19,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { LoginModal } from "@/components/LoginModal";
+import { useProAccess } from "@/hooks/useProAccess";
 import { PRO_CONTACT } from "@/lib/demoConfig";
 import { useAtlasStore } from "@/store/useAtlasStore";
 
@@ -129,9 +132,19 @@ function ProPageContent() {
   const reason = FEATURE_REASONS[featureKey] || null;
 
   const { token, user } = useAtlasStore();
+  const { proAccess, freeProActive, countdown } = useProAccess();
   const [loginOpen, setLoginOpen] = useState(false);
 
   const isLoggedIn = Boolean(token && user);
+  const liveContact = {
+    telegramHandle: proAccess?.contact?.telegram_handle || PRO_CONTACT.telegramHandle,
+    telegramUrl: proAccess?.contact?.telegram_url || PRO_CONTACT.telegramUrl,
+    phone: proAccess?.contact?.phone || PRO_CONTACT.phone,
+    email: proAccess?.contact?.email || PRO_CONTACT.email,
+    channelHandle: proAccess?.contact?.channel_handle || PRO_CONTACT.channelHandle,
+    channelUrl: proAccess?.contact?.channel_url || PRO_CONTACT.channelUrl,
+  };
+  const pad2 = (n: number) => String(Math.max(0, Math.floor(n))).padStart(2, "0");
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
@@ -174,8 +187,66 @@ function ProPageContent() {
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-8 sm:py-10 space-y-8">
+        {/* Active 3-Day Free Pro Countdown Banner */}
+        {freeProActive && (
+          <section className="rounded-3xl bg-gradient-to-br from-emerald-950/90 via-slate-900 to-indigo-950/80 border-2 border-emerald-500/50 p-6 sm:p-8 shadow-2xl shadow-emerald-500/10 space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+              <div className="space-y-2 max-w-xl">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-black">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>OCHIQ SINOV MUDDATI FAOL</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                  {proAccess?.promo_title_uz || "3 kunlik bepul Pro kirish ochiq!"}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Hozirda barcha foydalanuvchilar uchun barcha 10 ta tarixiy epoxa, 3D Globus,
+                  tahliliy qatlamlar, 1v1 Duel, Jonli Kahoot va Uyga vazifa topshiriqlari
+                  ro&apos;yxatdan o&apos;tmasdan bepul ishlamoqda.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2.5 sm:gap-3 shrink-0">
+                {[
+                  { val: pad2(countdown.days), label: "Kun" },
+                  { val: pad2(countdown.hours), label: "Soat" },
+                  { val: pad2(countdown.minutes), label: "Daqiqa" },
+                  { val: pad2(countdown.seconds), label: "Soniya" },
+                ].map((box) => (
+                  <div
+                    key={box.label}
+                    className="min-w-[68px] sm:min-w-[78px] rounded-2xl bg-slate-950/90 border border-emerald-500/40 px-3 py-3 text-center"
+                  >
+                    <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-emerald-300">
+                      {box.val}
+                    </div>
+                    <div className="text-[10px] uppercase tracking-wider font-bold text-slate-400 mt-0.5">
+                      {box.label}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <Link
+                href="/"
+                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black transition shadow-lg shadow-emerald-500/20"
+              >
+                Xaritani ochish →
+              </Link>
+              <Link
+                href="/quiz"
+                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition"
+              >
+                Viktorina va Kahoot →
+              </Link>
+            </div>
+          </section>
+        )}
+
         {/* Redirect Notice Banner */}
-        {reason && (
+        {reason && !freeProActive && (
           <div className="rounded-2xl bg-amber-500/10 border border-amber-500/40 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1 min-w-0 flex-1">
               <div className="flex items-center gap-2 text-amber-300 font-black text-sm">
@@ -315,15 +386,25 @@ function ProPageContent() {
             </div>
 
             <div className="flex flex-wrap gap-2.5 pt-2">
-              <a
-                href={PRO_CONTACT.telegramUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-center text-xs font-black text-white shadow-lg shadow-emerald-600/20 transition flex items-center justify-center gap-1.5"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Telegram orqali ulanish</span>
-              </a>
+              {freeProActive ? (
+                <Link
+                  href="/"
+                  className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-center text-xs font-black text-white shadow-lg shadow-emerald-600/20 transition flex items-center justify-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Hozir bepul foydalanish</span>
+                </Link>
+              ) : (
+                <a
+                  href={liveContact.telegramUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-center text-xs font-black text-white shadow-lg shadow-emerald-600/20 transition flex items-center justify-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Telegram orqali ulanish</span>
+                </a>
+              )}
               {!isLoggedIn && (
                 <button
                   type="button"
@@ -384,76 +465,92 @@ function ProPageContent() {
           </div>
         </section>
 
-        {/* Contact Section (Placeholder Details) */}
-        <section className="rounded-3xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-xl font-black text-white">
-                Pro hisob olish va bog&apos;lanish
-              </h3>
-              <p className="text-xs text-slate-400 mt-1">
-                O&apos;qituvchi, maktab yoki tadqiqotchi hisobini faollashtirish uchun murojaat qiling.
-              </p>
+        {/* Contact Section: Hidden until 3-day free Pro countdown ends */}
+        {freeProActive ? (
+          <section className="rounded-3xl bg-slate-900/70 border border-slate-800 p-6 sm:p-8 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-amber-300 shrink-0">
+                <Lock className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white">
+                  Pro obuna va bog&apos;lanish ma&apos;lumotlari
+                </h3>
+                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                  Bog&apos;lanish va Pro obuna ma&apos;lumotlari 3 kunlik bepul sinov muddati
+                  tugagach ({countdown.long} qoldi) shu yerda avtomatik ko&apos;rinadi.
+                </p>
+              </div>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-[10px] font-semibold text-slate-400">
-              Namunaviy kontaktlar — tez orada yangilanadi
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <a
-              href={PRO_CONTACT.telegramUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="p-4 rounded-2xl bg-slate-950 border border-slate-800 hover:border-sky-500/60 transition space-y-1.5"
-            >
-              <div className="flex items-center gap-2 text-sky-400 text-xs font-bold">
-                <Send className="w-4 h-4" />
-                <span>Telegram (Admin)</span>
+          </section>
+        ) : (
+          <section className="rounded-3xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xl font-black text-white">
+                  Pro hisob olish va bog&apos;lanish
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  O&apos;qituvchi, maktab yoki tadqiqotchi hisobini faollashtirish uchun murojaat qiling.
+                </p>
               </div>
-              <div className="text-sm font-black text-white">{PRO_CONTACT.telegramHandle}</div>
-              <div className="text-[11px] text-slate-400">Tezkor javob va ulash</div>
-            </a>
+            </div>
 
-            <a
-              href={`tel:${PRO_CONTACT.phone.replace(/\s+/g, "")}`}
-              className="p-4 rounded-2xl bg-slate-950 border border-slate-800 hover:border-emerald-500/60 transition space-y-1.5"
-            >
-              <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold">
-                <Phone className="w-4 h-4" />
-                <span>Telefon</span>
-              </div>
-              <div className="text-sm font-black text-white">{PRO_CONTACT.phone}</div>
-              <div className="text-[11px] text-slate-400">Dush–Shan, 09:00–19:00</div>
-            </a>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <a
+                href={liveContact.telegramUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="p-4 rounded-2xl bg-slate-950 border border-slate-800 hover:border-sky-500/60 transition space-y-1.5"
+              >
+                <div className="flex items-center gap-2 text-sky-400 text-xs font-bold">
+                  <Send className="w-4 h-4" />
+                  <span>Telegram (Admin)</span>
+                </div>
+                <div className="text-sm font-black text-white">{liveContact.telegramHandle}</div>
+                <div className="text-[11px] text-slate-400">Tezkor javob va ulash</div>
+              </a>
 
-            <a
-              href={`mailto:${PRO_CONTACT.email}`}
-              className="p-4 rounded-2xl bg-slate-950 border border-slate-800 hover:border-indigo-500/60 transition space-y-1.5"
-            >
-              <div className="flex items-center gap-2 text-indigo-400 text-xs font-bold">
-                <Mail className="w-4 h-4" />
-                <span>Email</span>
-              </div>
-              <div className="text-sm font-black text-white truncate">{PRO_CONTACT.email}</div>
-              <div className="text-[11px] text-slate-400">Maktab va tashkilotlar uchun</div>
-            </a>
+              <a
+                href={`tel:${liveContact.phone.replace(/\s+/g, "")}`}
+                className="p-4 rounded-2xl bg-slate-950 border border-slate-800 hover:border-emerald-500/60 transition space-y-1.5"
+              >
+                <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold">
+                  <Phone className="w-4 h-4" />
+                  <span>Telefon</span>
+                </div>
+                <div className="text-sm font-black text-white">{liveContact.phone}</div>
+                <div className="text-[11px] text-slate-400">Dush–Shan, 09:00–19:00</div>
+              </a>
 
-            <a
-              href={PRO_CONTACT.channelUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="p-4 rounded-2xl bg-slate-950 border border-slate-800 hover:border-amber-500/60 transition space-y-1.5"
-            >
-              <div className="flex items-center gap-2 text-amber-400 text-xs font-bold">
-                <MessageCircle className="w-4 h-4" />
-                <span>Telegram kanal</span>
-              </div>
-              <div className="text-sm font-black text-white">{PRO_CONTACT.channelHandle}</div>
-              <div className="text-[11px] text-slate-400">Yangiliklar va darsliklar</div>
-            </a>
-          </div>
-        </section>
+              <a
+                href={`mailto:${liveContact.email}`}
+                className="p-4 rounded-2xl bg-slate-950 border border-slate-800 hover:border-indigo-500/60 transition space-y-1.5"
+              >
+                <div className="flex items-center gap-2 text-indigo-400 text-xs font-bold">
+                  <Mail className="w-4 h-4" />
+                  <span>Email</span>
+                </div>
+                <div className="text-sm font-black text-white truncate">{liveContact.email}</div>
+                <div className="text-[11px] text-slate-400">Maktab va tashkilotlar uchun</div>
+              </a>
+
+              <a
+                href={liveContact.channelUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="p-4 rounded-2xl bg-slate-950 border border-slate-800 hover:border-amber-500/60 transition space-y-1.5"
+              >
+                <div className="flex items-center gap-2 text-amber-400 text-xs font-bold">
+                  <MessageCircle className="w-4 h-4" />
+                  <span>Telegram kanal</span>
+                </div>
+                <div className="text-sm font-black text-white">{liveContact.channelHandle}</div>
+                <div className="text-[11px] text-slate-400">Yangiliklar va darsliklar</div>
+              </a>
+            </div>
+          </section>
+        )}
       </main>
 
       <LoginModal open={loginOpen} onClose={() => setLoginOpen(false)} />

@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -84,6 +84,7 @@ class PlatformStore:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         self._stale_sweep_lock = threading.Lock()
         self._last_stale_sweep: dict[str, float] = {}
+        self._pro_access_cache: tuple[float, dict[str, Any]] | None = None
         self._init_sqlite()
         self._atlas_cache: dict[str, Any] | None = None
         self._terr_by_slug_cache: dict[str, list[dict[str, Any]]] | None = None
@@ -248,8 +249,25 @@ class PlatformStore:
                     ON bookmarks(user_id);
                 CREATE INDEX IF NOT EXISTS idx_notes_user
                     ON research_notes(user_id);
+
+                CREATE TABLE IF NOT EXISTS platform_settings (
+                    key TEXT PRIMARY KEY,
+                    value_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
+
+            existing_pro_cfg = conn.execute(
+                "SELECT 1 FROM platform_settings WHERE key = 'pro_access_config'"
+            ).fetchone()
+            if existing_pro_cfg is None:
+                now_dt = datetime.now(timezone.utc)
+                default_cfg = self._default_pro_access_config(now_dt)
+                conn.execute(
+                    "INSERT INTO platform_settings (key, value_json, updated_at) VALUES ('pro_access_config', ?, ?)",
+                    (json.dumps(default_cfg, ensure_ascii=False), now_dt.isoformat()),
+                )
 
             row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
             if row["cnt"] == 0:
@@ -1707,6 +1725,144 @@ class PlatformStore:
             )
             conn.commit()
             return cur.rowcount > 0
+
+
+    @staticmethod
+    def _default_pro_access_config(now_dt: datetime | None = None) -> dict[str, Any]:
+        base = now_dt or datetime.now(timezone.utc)
+        return {
+            "free_pro_enabled": True,
+            "free_pro_until": (base + timedelta(days=3)).isoformat(),
+            "promo_title_uz": "3 kunlik bepul Pro kirish ochiq!",
+            "promo_title_en": "3-Day Free Pro Access Open!",
+            "contact": {
+                "telegram_handle": "@chronoatlas_admin",
+                "telegram_url": "https://t.me/chronoatlas_admin",
+                "phone": "+998 90 123 45 67",
+                "email": "info@tarixiy-xarita.uz",
+                "channel_handle": "@chronoatlas_uz",
+                "channel_url": "https://t.me/chronoatlas_uz",
+            },
+        }
+
+    @staticmethod
+    def _normalize_tg_url(handle: str, explicit_url: str | None) -> str:
+        raw_url = (explicit_url or "").strip()
+        if raw_url:
+            return raw_url
+        clean = handle.strip().lstrip("@")
+        return f"https://t.me/{clean}" if clean else "https://t.me/chronoatlas_admin"
+
+    def get_pro_access_config(self) -> dict[str, Any]:
+        now_mono = time.monotonic()
+        cached = self._pro_access_cache
+        if cached is not None and (now_mono - cached[0]) < 5.0:
+            return cached[1]
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value_json FROM platform_settings WHERE key = 'pro_access_config'"
+            ).fetchone()
+        if row:
+            try:
+                parsed = json.loads(row["value_json"])
+                if isinstance(parsed, dict):
+                    default_cfg = self._default_pro_access_config()
+                    merged = {**default_cfg, **parsed}
+                    merged["contact"] = {
+                        **default_cfg["contact"],
+                        **(parsed.get("contact") if isinstance(parsed.get("contact"), dict) else {}),
+                    }
+                    self._pro_access_cache = (now_mono, merged)
+                    return merged
+            except Exception:
+                pass
+        fallback = self._default_pro_access_config()
+        self._pro_access_cache = (now_mono, fallback)
+        return fallback
+
+    def get_public_pro_access_status(self, include_contact: bool = False) -> dict[str, Any]:
+        cfg = self.get_pro_access_config()
+        now = datetime.now(timezone.utc)
+        enabled = bool(cfg.get("free_pro_enabled", False))
+        until_str = cfg.get("free_pro_until")
+        until_dt = self._parse_utc_iso(until_str) if isinstance(until_str, str) else None
+        remaining_seconds = 0
+        if enabled and until_dt is not None:
+            remaining_seconds = max(0, int((until_dt - now).total_seconds()))
+        free_pro_active = bool(enabled and remaining_seconds > 0)
+        return {
+            "free_pro_enabled": enabled,
+            "free_pro_active": free_pro_active,
+            "free_pro_until": until_dt.isoformat() if until_dt is not None else until_str,
+            "remaining_seconds": remaining_seconds if free_pro_active else 0,
+            "server_now": now.isoformat(),
+            "promo_title_uz": str(cfg.get("promo_title_uz") or "3 kunlik bepul Pro kirish ochiq!"),
+            "promo_title_en": str(cfg.get("promo_title_en") or "3-Day Free Pro Access Open!"),
+            "contact": cfg.get("contact") if (include_contact or not free_pro_active) else None,
+        }
+
+    def is_free_pro_active(self) -> bool:
+        return bool(self.get_public_pro_access_status(include_contact=False)["free_pro_active"])
+
+    def update_pro_access_config(self, updates: dict[str, Any]) -> dict[str, Any]:
+        cfg = dict(self.get_pro_access_config())
+        cfg["contact"] = dict(cfg.get("contact") or {})
+        now = datetime.now(timezone.utc)
+
+        grant_days = updates.get("grant_days")
+        extend_hours = updates.get("extend_hours")
+        if grant_days is not None and float(grant_days) > 0:
+            cfg["free_pro_enabled"] = True
+            cfg["free_pro_until"] = (now + timedelta(days=float(grant_days))).isoformat()
+        elif extend_hours is not None and float(extend_hours) > 0:
+            cur_dt = self._parse_utc_iso(cfg.get("free_pro_until"))
+            base_dt = cur_dt if (cur_dt is not None and cur_dt > now) else now
+            cfg["free_pro_enabled"] = True
+            cfg["free_pro_until"] = (base_dt + timedelta(hours=float(extend_hours))).isoformat()
+        else:
+            if "free_pro_enabled" in updates and updates["free_pro_enabled"] is not None:
+                cfg["free_pro_enabled"] = bool(updates["free_pro_enabled"])
+            if "free_pro_until" in updates:
+                raw_until = updates["free_pro_until"]
+                if raw_until in (None, ""):
+                    cfg["free_pro_until"] = None
+                else:
+                    parsed_dt = self._parse_utc_iso(str(raw_until))
+                    if parsed_dt is None:
+                        raise ValueError("Noto'g'ri sana formati (ISO-8601 kutiladi).")
+                    cfg["free_pro_until"] = parsed_dt.isoformat()
+
+        if updates.get("promo_title_uz"):
+            cfg["promo_title_uz"] = str(updates["promo_title_uz"]).strip()
+        if updates.get("promo_title_en"):
+            cfg["promo_title_en"] = str(updates["promo_title_en"]).strip()
+
+        raw_contact = updates.get("contact")
+        if isinstance(raw_contact, dict):
+            contact = dict(cfg["contact"])
+            for k in ("telegram_handle", "telegram_url", "phone", "email", "channel_handle", "channel_url"):
+                if k in raw_contact and raw_contact[k] is not None:
+                    contact[k] = str(raw_contact[k]).strip()
+            if "telegram_handle" in raw_contact and not (raw_contact.get("telegram_url") or "").strip():
+                contact["telegram_url"] = self._normalize_tg_url(contact.get("telegram_handle", ""), None)
+            if "channel_handle" in raw_contact and not (raw_contact.get("channel_url") or "").strip():
+                contact["channel_url"] = self._normalize_tg_url(contact.get("channel_handle", ""), None)
+            cfg["contact"] = contact
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO platform_settings (key, value_json, updated_at)
+                VALUES ('pro_access_config', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_at = excluded.updated_at
+                """,
+                (json.dumps(cfg, ensure_ascii=False), now.isoformat()),
+            )
+            conn.commit()
+        self._pro_access_cache = None
+        return self.get_public_pro_access_status(include_contact=True)
 
 
 store = PlatformStore()

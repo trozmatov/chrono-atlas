@@ -130,3 +130,13 @@ class QuizAssignmentAnswerRequest(BaseModel):
     choice: Optional[str] = None
     picked_item_id: Optional[str] = None
     timed_out: bool = False
+
+
+class AdminProAccessUpdateRequest(BaseModel):
+    free_pro_enabled: Optional[bool] = None
+    free_pro_until: Optional[str] = None
+    grant_days: Optional[float] = Field(default=None, gt=0, le=365)
+    extend_hours: Optional[float] = Field(default=None, gt=0, le=8760)
+    promo_title_uz: Optional[str] = Field(default=None, max_length=160)
+    promo_title_en: Optional[str] = Field(default=None, max_length=160)
+    contact: Optional[Dict[str, Any]] = None

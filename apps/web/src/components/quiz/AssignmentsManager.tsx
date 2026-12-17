@@ -25,7 +25,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { API_BASE, apiFetch } from "@/lib/api";
+import { API_BASE, apiFetch, getOrCreateTrialId } from "@/lib/api";
 import type {
   AssignmentAttemptStatus,
   AssignmentCompletionReason,
@@ -35,7 +35,7 @@ import type {
 } from "@/lib/quizTypes";
 
 interface AssignmentsManagerProps {
-  token: string;
+  token: string | null;
   assignments: QuizAssignmentSummary[];
   selectedId: string | null;
   onSelectId: (id: string | null) => void;
@@ -482,9 +482,15 @@ export function AssignmentsManager({
                 </button>
 
                 <a
-                  href={`${API_BASE}/quiz/assignments/${selected.id}/export.csv?token=${encodeURIComponent(
+                  href={
                     token
-                  )}`}
+                      ? `${API_BASE}/quiz/assignments/${selected.id}/export.csv?token=${encodeURIComponent(
+                          token
+                        )}`
+                      : `${API_BASE}/quiz/assignments/${selected.id}/export.csv?trial_id=${encodeURIComponent(
+                          getOrCreateTrialId()
+                        )}`
+                  }
                   className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-bold text-emerald-300"
                 >
                   <Download className="w-3.5 h-3.5" />

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Bookmark, Download, MapPin, Trash2, X } from "lucide-react";
+import { useProAccess } from "@/hooks/useProAccess";
 import { apiFetch, type AtlasBundle } from "@/lib/api";
 import {
   exportActiveCsv,
@@ -71,6 +72,8 @@ export function WorkspaceModal({
     setPendingNoteCoords,
   } = useAtlasStore();
 
+  const { freeProActive } = useProAccess();
+  const canPersist = Boolean(token || freeProActive);
   const [tab, setTab] = useState<"bookmarks" | "notes" | "export">("bookmarks");
   const [bookmarks, setBookmarks] = useState<SavedBookmark[]>([]);
   const [bmTitle, setBmTitle] = useState("");
@@ -78,7 +81,7 @@ export function WorkspaceModal({
   const [noteBody, setNoteBody] = useState("");
 
   const loadBookmarks = async () => {
-    if (!token) return;
+    if (!canPersist) return;
     const res = await apiFetch<{ bookmarks: SavedBookmark[] }>("/workspace/bookmarks", token);
     setBookmarks(res.bookmarks);
   };
@@ -95,7 +98,7 @@ export function WorkspaceModal({
 
   const handleSaveBookmark = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !bmTitle.trim()) return;
+    if (!canPersist || !bmTitle.trim()) return;
     await apiFetch("/workspace/bookmarks", token, {
       method: "POST",
       body: JSON.stringify({
@@ -113,7 +116,7 @@ export function WorkspaceModal({
 
   const handleSaveNote = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !noteTitle.trim() || !noteBody.trim()) return;
+    if (!canPersist || !noteTitle.trim() || !noteBody.trim()) return;
     const coords = pendingNoteCoords || { lng: camera.lng, lat: camera.lat };
     await apiFetch("/workspace/notes", token, {
       method: "POST",

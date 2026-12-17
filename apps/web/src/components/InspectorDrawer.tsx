@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { apiFetch, type PolityMeta } from "@/lib/api";
 import { isYearAllowedInDemo } from "@/lib/demoConfig";
+import { useProAccess } from "@/hooks/useProAccess";
 import { formatJdnLabel, jdnToDate } from "@/lib/jdn";
 import { t } from "@/lib/i18n";
 import { useAtlasStore } from "@/store/useAtlasStore";
@@ -147,7 +148,8 @@ export function InspectorDrawer({ politiesMeta, diffResult }: InspectorDrawerPro
   } = useAtlasStore();
 
   const router = useRouter();
-  const isGuest = !token || !user;
+  const { freeProActive } = useProAccess();
+  const isGuest = (!token || !user) && !freeProActive;
 
   const [details, setDetails] = useState<PolityInspectorData | null>(null);
   const [rulersList, setRulersList] = useState<RulerEntry[]>([]);
@@ -221,7 +223,7 @@ export function InspectorDrawer({ politiesMeta, diffResult }: InspectorDrawerPro
 
   const handleReportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !issueText.trim()) return;
+    if ((!token && !freeProActive) || !issueText.trim()) return;
     await apiFetch("/feedback", token, {
       method: "POST",
       body: JSON.stringify({

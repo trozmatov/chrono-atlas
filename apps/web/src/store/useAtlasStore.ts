@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AuthUser } from "@/lib/api";
+import type { AuthUser, PlatformAccessState } from "@/lib/api";
 import type { GdpMetric } from "@/lib/gdpUtils";
 import { dateToJdn, type DatePrecision, type Language } from "@/lib/jdn";
 
@@ -24,6 +24,9 @@ export interface CameraState {
 interface AtlasState {
   token: string | null;
   user: AuthUser | null;
+  proAccess: PlatformAccessState | null;
+  proAccessLoaded: boolean;
+  proClockOffsetMs: number;
   lang: Language;
   theme: ThemeMode;
   projectionMode: ProjectionMode;
@@ -45,6 +48,7 @@ interface AtlasState {
   adminVertices: [number, number][];
 
   setAuth: (token: string | null, user: AuthUser | null) => void;
+  setProAccess: (data: PlatformAccessState) => void;
   logout: () => void;
   setLang: (lang: Language) => void;
   setTheme: (theme: ThemeMode) => void;
@@ -73,6 +77,9 @@ interface AtlasState {
 export const useAtlasStore = create<AtlasState>((set) => ({
   token: null,
   user: null,
+  proAccess: null,
+  proAccessLoaded: false,
+  proClockOffsetMs: 0,
   lang: "uz",
   theme: "light",
   projectionMode: "globe",
@@ -100,6 +107,15 @@ export const useAtlasStore = create<AtlasState>((set) => ({
       user,
       lang: user?.preferred_lang || state.lang,
     })),
+  setProAccess: (data) => {
+    const parsedNow = Date.parse(data.server_now);
+    const offset = Number.isFinite(parsedNow) ? parsedNow - Date.now() : 0;
+    set({
+      proAccess: data,
+      proAccessLoaded: true,
+      proClockOffsetMs: offset,
+    });
+  },
   logout: () => {
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("chronoatlas_token");

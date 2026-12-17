@@ -26,6 +26,7 @@ interface LeftToolRailProps {
   lang: Language;
   theme: ThemeMode;
   isGuest: boolean;
+  isLoggedIn?: boolean;
   userRole?: string;
   userName?: string;
   activeLayerCount: number;
@@ -68,6 +69,7 @@ export function LeftToolRail({
   lang,
   theme,
   isGuest,
+  isLoggedIn,
   userRole,
   userName,
   activeLayerCount,
@@ -87,7 +89,8 @@ export function LeftToolRail({
   onLogout,
 }: LeftToolRailProps) {
   const isUz = lang === "uz";
-  const canAdmin = !isGuest && (userRole === "admin" || userRole === "curator");
+  const loggedIn = isLoggedIn ?? !isGuest;
+  const canAdmin = loggedIn && (userRole === "admin" || userRole === "curator");
 
   return (
     <aside className="hidden md:flex w-14 shrink-0 bg-white/95 dark:bg-slate-900/95 border-r border-slate-200 dark:border-slate-800 flex-col items-center py-2.5 justify-between z-30 select-none">
@@ -253,17 +256,19 @@ export function LeftToolRail({
           </button>
         </RailTooltip>
 
-        {isGuest ? (
+        {!loggedIn ? (
           <>
-            <RailTooltip label={isUz ? "Pro versiya" : "Upgrade to Pro"}>
-              <Link
-                href="/pro"
-                aria-label={isUz ? "Pro versiya" : "Upgrade to Pro"}
-                className="w-10 h-10 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-600 dark:text-amber-300 flex items-center justify-center transition"
-              >
-                <Crown className="w-[18px] h-[18px]" />
-              </Link>
-            </RailTooltip>
+            {isGuest && (
+              <RailTooltip label={isUz ? "Pro versiya" : "Upgrade to Pro"}>
+                <Link
+                  href="/pro"
+                  aria-label={isUz ? "Pro versiya" : "Upgrade to Pro"}
+                  className="w-10 h-10 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-600 dark:text-amber-300 flex items-center justify-center transition"
+                >
+                  <Crown className="w-[18px] h-[18px]" />
+                </Link>
+              </RailTooltip>
+            )}
             <RailTooltip label={isUz ? "Tizimga kirish" : "Sign In"}>
               <button
                 type="button"
@@ -300,6 +305,7 @@ export function MobileBottomNav({
   lang,
   theme,
   isGuest,
+  isLoggedIn,
   userRole,
   userName,
   activeLayerCount,
@@ -319,7 +325,8 @@ export function MobileBottomNav({
   onLogout,
 }: LeftToolRailProps) {
   const isUz = lang === "uz";
-  const canAdmin = !isGuest && (userRole === "admin" || userRole === "curator");
+  const loggedIn = isLoggedIn ?? !isGuest;
+  const canAdmin = loggedIn && (userRole === "admin" || userRole === "curator");
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -529,16 +536,18 @@ export function MobileBottomNav({
 
             <div className="h-px bg-slate-200 dark:bg-slate-800 my-1" />
 
-            {isGuest ? (
+            {!loggedIn ? (
               <div className="flex gap-1.5 pt-0.5">
-                <Link
-                  href="/pro"
-                  onClick={() => setMenuOpen(false)}
-                  className="flex-1 flex items-center justify-center gap-1 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-bold text-amber-700 dark:text-amber-300"
-                >
-                  <Crown className="w-3.5 h-3.5" />
-                  <span>Pro</span>
-                </Link>
+                {isGuest && (
+                  <Link
+                    href="/pro"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex-1 flex items-center justify-center gap-1 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-bold text-amber-700 dark:text-amber-300"
+                  >
+                    <Crown className="w-3.5 h-3.5" />
+                    <span>Pro</span>
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={() => {

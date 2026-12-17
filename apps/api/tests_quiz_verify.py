@@ -665,8 +665,42 @@ def test_assignment_pause_early_finish_and_auto_abandon() -> None:
 
 
 def test_guest_demo_access_control() -> None:
-    """Verify guest/demo users can read 1300-1750 Atlas chunks & rulers, but are blocked from locked epochs & Pro/write routes."""
+    """Verify 3-day free Pro access AND strict guest/demo access control when closed."""
     client = TestClient(app)
+
+    # 1. Default 3-day free Pro trial should be active, hiding contact info and unlocking Pro layers
+    access_res = client.get("/api/platform/access")
+    assert access_res.status_code == 200
+    access_data = access_res.json()
+    assert access_data["free_pro_active"] is True
+    assert access_data["remaining_seconds"] > 200000
+    assert access_data["contact"] is None
+
+    trial_bundle = client.get("/api/atlas/bundle")
+    assert trial_bundle.status_code == 200
+    assert len(trial_bundle.json()["military_events"]["features"]) >= 160
+    assert client.get("/api/atlas/epochs/epoch_0").status_code == 200
+
+    # Login as admin and turn off free Pro trial to verify Freemium mode + contact reveal
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "admin@chronoatlas.org", "password": "ChronoAdmin2026!"},
+    )
+    assert login_res.status_code == 200
+    pro_headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+    off_res = client.put(
+        "/api/admin/platform/access",
+        headers=pro_headers,
+        json={
+            "free_pro_enabled": False,
+            "contact": {"telegram_handle": "@chronoatlas_test"},
+        },
+    )
+    assert off_res.status_code == 200
+
+    access_off = client.get("/api/platform/access").json()
+    assert access_off["free_pro_active"] is False
+    assert access_off["contact"]["telegram_handle"] == "@chronoatlas_test"
 
     guest_bundle = client.get("/api/atlas/bundle")
     assert guest_bundle.status_code == 200
@@ -678,12 +712,6 @@ def test_guest_demo_access_control() -> None:
     assert gb["alliances"] == []
     assert gb["gdp_series"] == []
 
-    login_res = client.post(
-        "/api/auth/login",
-        json={"email": "admin@chronoatlas.org", "password": "ChronoAdmin2026!"},
-    )
-    assert login_res.status_code == 200
-    pro_headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
     pro_bundle = client.get("/api/atlas/bundle", headers=pro_headers)
     assert pro_bundle.status_code == 200
     pb = pro_bundle.json()

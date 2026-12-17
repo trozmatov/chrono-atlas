@@ -28,6 +28,7 @@ from app.core.security import (
 
 DEMO_ALLOWED_CHUNKS = {"epoch_6", "epoch_7"}
 from app.schemas import (
+    AdminProAccessUpdateRequest,
     BookmarkCreateRequest,
     FeedbackCreateRequest,
     FeedbackStatusUpdate,
@@ -83,6 +84,58 @@ def health_check() -> dict[str, Any]:
     }
 
 
+def _build_trial_user(trial_id: Optional[str]) -> dict[str, Any]:
+    raw = (trial_id or "").strip()
+    clean = "".join(ch for ch in raw if ch.isalnum() or ch in ("-", "_"))[:48]
+    tid = clean if len(clean) >= 8 else "shared-guest"
+    return {
+        "id": f"trial:{tid}",
+        "email": "trial@tarixiy-xarita.uz",
+        "full_name": "3 kunlik Pro foydalanuvchi",
+        "institution": "Bepul Pro sinov",
+        "role": "researcher",
+        "preferred_lang": "uz",
+        "is_trial": True,
+    }
+
+
+def get_pro_access_user(
+    user: Optional[dict[str, Any]] = Depends(get_optional_user),
+    x_trial_id: Optional[str] = Header(default=None, alias="X-Trial-Id"),
+) -> dict[str, Any]:
+    if user is not None:
+        return user
+    if store.is_free_pro_active():
+        return _build_trial_user(x_trial_id)
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required. Closed research platform.",
+    )
+
+
+@app.get("/api/platform/access")
+def get_public_platform_access() -> dict[str, Any]:
+    return store.get_public_pro_access_status(include_contact=False)
+
+
+@app.get("/api/admin/platform/access")
+def get_admin_platform_access(
+    _admin: dict[str, Any] = Depends(require_admin_or_curator),
+) -> dict[str, Any]:
+    return store.get_public_pro_access_status(include_contact=True)
+
+
+@app.put("/api/admin/platform/access")
+def update_admin_platform_access(
+    req: AdminProAccessUpdateRequest,
+    _admin: dict[str, Any] = Depends(require_admin_or_curator),
+) -> dict[str, Any]:
+    try:
+        return store.update_pro_access_config(req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 # ---------------- Closed Platform Authentication ----------------
 
 
@@ -111,9 +164,10 @@ def get_atlas_bundle(
     user: Optional[dict[str, Any]] = Depends(get_optional_user),
 ) -> dict[str, Any]:
     """Return temporal GeoJSON layers, 1551 polities metadata, and initial 1300-1500 epoch chunk."""
+    has_pro = (user is not None) or store.is_free_pro_active()
     return store.get_geojson_bundle(
         initial_chunk="epoch_6",
-        include_analytical_layers=(user is not None),
+        include_analytical_layers=has_pro,
     )
 
 
@@ -123,7 +177,7 @@ def get_epoch_chunk(
     user: Optional[dict[str, Any]] = Depends(get_optional_user),
 ) -> dict[str, Any]:
     """Return Cliopatria territories & labels for an epoch chunk (1300-1750 open in demo mode)."""
-    if user is None and chunk_id not in DEMO_ALLOWED_CHUNKS:
+    if user is None and not store.is_free_pro_active() and chunk_id not in DEMO_ALLOWED_CHUNKS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Pro obuna talab qilinadi (Bepul rejimda faqat 1300–1750-yillar ochiq).",
@@ -169,7 +223,7 @@ def compute_territorial_diff(
     polity_slug: str = Query(...),
     jdn_a: int = Query(...),
     jdn_b: int = Query(...),
-    _user: dict[str, Any] = Depends(get_current_user),
+    _user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     return store.compute_spatial_diff(polity_slug=polity_slug, jdn_a=jdn_a, jdn_b=jdn_b)
 
@@ -178,14 +232,14 @@ def compute_territorial_diff(
 
 
 @app.get("/api/workspace/bookmarks")
-def list_bookmarks(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+def list_bookmarks(user: dict[str, Any] = Depends(get_pro_access_user)) -> dict[str, Any]:
     return {"bookmarks": store.list_bookmarks(user["id"])}
 
 
 @app.post("/api/workspace/bookmarks")
 def create_bookmark(
     req: BookmarkCreateRequest,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     return {"bookmark": store.create_bookmark(user["id"], req.model_dump())}
 
@@ -193,21 +247,21 @@ def create_bookmark(
 @app.delete("/api/workspace/bookmarks/{bookmark_id}")
 def delete_bookmark(
     bookmark_id: str,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     store.delete_bookmark(user["id"], bookmark_id)
     return {"deleted": True}
 
 
 @app.get("/api/workspace/notes")
-def list_notes(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+def list_notes(user: dict[str, Any] = Depends(get_pro_access_user)) -> dict[str, Any]:
     return {"notes": store.list_notes(user["id"])}
 
 
 @app.post("/api/workspace/notes")
 def create_note(
     req: NoteCreateRequest,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     return {"note": store.create_note(user["id"], req.model_dump())}
 
@@ -215,7 +269,7 @@ def create_note(
 @app.delete("/api/workspace/notes/{note_id}")
 def delete_note(
     note_id: str,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     store.delete_note(user["id"], note_id)
     return {"deleted": True}
@@ -224,7 +278,7 @@ def delete_note(
 @app.post("/api/feedback")
 def submit_feedback(
     req: FeedbackCreateRequest,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     return {"ticket": store.create_feedback(user, req.model_dump())}
 
@@ -326,14 +380,14 @@ def admin_delete_user(
 
 
 @app.get("/api/quiz/records")
-def get_quiz_records(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+def get_quiz_records(user: dict[str, Any] = Depends(get_pro_access_user)) -> dict[str, Any]:
     return {"records": store.get_quiz_records(user["id"])}
 
 
 @app.post("/api/quiz/records")
 def submit_quiz_record(
     req: QuizRecordSubmitRequest,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     record = store.upsert_quiz_record(
         user_id=user["id"],
@@ -347,7 +401,7 @@ def submit_quiz_record(
 @app.post("/api/quiz/rooms")
 def create_quiz_room(
     req: QuizRoomCreateRequest,
-    _user: dict[str, Any] = Depends(get_current_user),
+    _user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     try:
         room = quiz_manager.create_room(
@@ -609,7 +663,7 @@ def _require_assignment_owner(assignment_id: str, user: dict[str, Any]) -> dict[
 @app.post("/api/quiz/assignments")
 def create_quiz_assignment(
     req: QuizAssignmentCreateRequest,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     try:
         # Validate region/subregion & question pool before saving
@@ -637,7 +691,7 @@ def create_quiz_assignment(
 
 @app.get("/api/quiz/assignments")
 def list_quiz_assignments(
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     items = store.list_quiz_assignments(user["id"], is_admin=(user.get("role") == "admin"))
     return {"assignments": [_enrich_assignment_meta(x) for x in items]}
@@ -646,7 +700,7 @@ def list_quiz_assignments(
 @app.get("/api/quiz/assignments/{assignment_id}")
 def get_quiz_assignment_report(
     assignment_id: str,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     assignment = _require_assignment_owner(assignment_id, user)
     attempts = store.list_assignment_attempts(
@@ -762,7 +816,7 @@ def get_quiz_assignment_report(
 def patch_quiz_assignment(
     assignment_id: str,
     req: QuizAssignmentPatchRequest,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     _require_assignment_owner(assignment_id, user)
     updated = store.set_quiz_assignment_closed(assignment_id, req.is_closed)
@@ -773,7 +827,7 @@ def patch_quiz_assignment(
 @app.delete("/api/quiz/assignments/{assignment_id}")
 def delete_quiz_assignment(
     assignment_id: str,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     _require_assignment_owner(assignment_id, user)
     store.delete_quiz_assignment(assignment_id)
@@ -799,7 +853,7 @@ def _attempt_status_label_uz(status: str, reason: str) -> str:
 def teacher_finish_assignment_attempt(
     assignment_id: str,
     attempt_id: str,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     _require_assignment_owner(assignment_id, user)
     att = store.get_assignment_attempt(attempt_id)
@@ -813,7 +867,7 @@ def teacher_finish_assignment_attempt(
 def teacher_delete_assignment_attempt(
     assignment_id: str,
     attempt_id: str,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_pro_access_user),
 ) -> dict[str, Any]:
     _require_assignment_owner(assignment_id, user)
     deleted = store.delete_assignment_attempt(assignment_id, attempt_id)
@@ -826,14 +880,18 @@ def teacher_delete_assignment_attempt(
 def export_quiz_assignment_csv(
     assignment_id: str,
     token: str = Query("", description="Optional bearer token for browser link downloads"),
+    trial_id: str = Query("", description="Optional trial ID during free Pro access"),
     authorization: Optional[str] = Header(default=None),
 ) -> Response:
     jwt_token = token.strip()
     if not jwt_token and authorization and authorization.lower().startswith("bearer "):
         jwt_token = authorization.split(" ", 1)[1].strip()
-    if not jwt_token:
+    if jwt_token:
+        user = decode_access_token(jwt_token)
+    elif store.is_free_pro_active() and trial_id.strip():
+        user = _build_trial_user(trial_id)
+    else:
         raise HTTPException(status_code=401, detail="Avtorizatsiya talab qilinadi.")
-    user = decode_access_token(jwt_token)
     assignment = _require_assignment_owner(assignment_id, user)
     attempts = store.list_assignment_attempts(assignment["id"], completed_only=False)
 

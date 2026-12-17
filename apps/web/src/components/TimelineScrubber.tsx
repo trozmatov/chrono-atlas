@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crown, Lock, Pause, Play } from "lucide-react";
 import { DEMO_MAX_YEAR, DEMO_MIN_YEAR, isYearAllowedInDemo } from "@/lib/demoConfig";
+import { useProAccess } from "@/hooks/useProAccess";
 import {
   dateToJdn,
   formatJdnLabel,
@@ -43,7 +44,8 @@ export function TimelineScrubber() {
   } = useAtlasStore();
 
   const router = useRouter();
-  const isGuest = !token || !user;
+  const { freeProActive } = useProAccess();
+  const isGuest = (!token || !user) && !freeProActive;
   const globeLocked = isGuest && projectionMode === "globe";
 
   const [playing, setPlaying] = useState(false);

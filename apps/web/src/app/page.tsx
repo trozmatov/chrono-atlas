@@ -31,8 +31,10 @@ import {
 import { InspectorDrawer, type SpatialDiffResult } from "@/components/InspectorDrawer";
 import { LeftToolRail, MobileBottomNav } from "@/components/LeftToolRail";
 import { LoginModal } from "@/components/LoginModal";
+import { ProCountdownBadge } from "@/components/ProCountdownBadge";
 import { TimelineScrubber } from "@/components/TimelineScrubber";
 import { WorkspaceModal, type SavedNote } from "@/components/WorkspaceModal";
+import { fetchPlatformAccess, useProAccess } from "@/hooks/useProAccess";
 import { apiFetch, type AllianceDef, type AtlasBundle, type AuthUser } from "@/lib/api";
 import { DEMO_GLOBE_YEAR, isYearAllowedInDemo } from "@/lib/demoConfig";
 import { t } from "@/lib/i18n";
@@ -125,33 +127,34 @@ export default function ChronoAtlasApp() {
     };
   }, [compareMenuOpen]);
 
-  // Restore saved theme & auth token on mount
+  // Restore saved theme, platform access status & auth token on mount
   useEffect(() => {
     const savedTheme = (window.localStorage.getItem("chronoatlas_theme") as ThemeMode) || "light";
     setTheme(savedTheme === "dark" ? "dark" : "light");
 
     const saved = window.localStorage.getItem("chronoatlas_token");
-    if (!saved) {
+    const authPromise = saved
+      ? apiFetch<{ user: AuthUser }>("/auth/me", saved)
+          .then((res) => {
+            setAuth(saved, res.user);
+          })
+          .catch(() => {
+            window.localStorage.removeItem("chronoatlas_token");
+          })
+      : Promise.resolve();
+
+    Promise.all([authPromise, fetchPlatformAccess()]).finally(() => {
       setAuthChecked(true);
-      return;
-    }
-    apiFetch<{ user: AuthUser }>("/auth/me", saved)
-      .then((res) => {
-        setAuth(saved, res.user);
-      })
-      .catch(() => {
-        window.localStorage.removeItem("chronoatlas_token");
-      })
-      .finally(() => {
-        setAuthChecked(true);
-      });
+    });
   }, [setAuth, setTheme]);
+
+  const { freeProActive, remainingSeconds } = useProAccess(false);
 
   const loadBundleAndNotes = useCallback(async () => {
     try {
       const bRes = await apiFetch<AtlasBundle>("/atlas/bundle", token);
       setBundle(bRes);
-      if (token) {
+      if (token || freeProActive) {
         const nRes = await apiFetch<{ notes: SavedNote[] }>("/workspace/notes", token);
         setNotes(nRes.notes);
       } else {
@@ -160,7 +163,7 @@ export default function ChronoAtlasApp() {
     } catch {
       // keep existing bundle if transient fetch error occurs
     }
-  }, [token]);
+  }, [token, freeProActive]);
 
   useEffect(() => {
     loadBundleAndNotes();
@@ -168,7 +171,7 @@ export default function ChronoAtlasApp() {
 
   // Compute topological Spatial Diff whenever in diff mode
   useEffect(() => {
-    if (!token || compareMode !== "diff" || !diffPolitySlug) {
+    if ((!token && !freeProActive) || compareMode !== "diff" || !diffPolitySlug) {
       setDiffResult(null);
       return;
     }
@@ -186,7 +189,7 @@ export default function ChronoAtlasApp() {
     return () => {
       cancelled = true;
     };
-  }, [token, compareMode, diffPolitySlug, compareJdn, primaryJdn]);
+  }, [token, freeProActive, compareMode, diffPolitySlug, compareJdn, primaryJdn]);
 
   const handleCoordinateClick = useCallback(
     (coords: { lng: number; lat: number }): boolean => {
@@ -204,7 +207,8 @@ export default function ChronoAtlasApp() {
     [pinNoteMode, adminDrawMode, setPendingNoteCoords, addAdminVertex]
   );
 
-  const isGuest = !token || !user;
+  const isLoggedIn = Boolean(token && user);
+  const isGuest = !isLoggedIn && !freeProActive;
 
   useEffect(() => {
     if (!authChecked) return;
@@ -381,13 +385,19 @@ export default function ChronoAtlasApp() {
             <Compass className="w-4 h-4" />
           </div>
           <span className="font-bold text-xs sm:text-sm tracking-tight truncate">{t(lang, "appTitle")}</span>
-          {isGuest ? (
+          {isLoggedIn ? (
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-semibold hidden md:inline shrink-0">
+              {user?.role.toUpperCase()}
+            </span>
+          ) : freeProActive ? (
+            <ProCountdownBadge
+              remainingSeconds={remainingSeconds}
+              compact
+              className="lg:hidden"
+            />
+          ) : (
             <span className="text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40 font-bold shrink-0">
               DEMO
-            </span>
-          ) : (
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-semibold hidden md:inline shrink-0">
-              {user.role.toUpperCase()}
             </span>
           )}
         </div>
@@ -542,8 +552,12 @@ export default function ChronoAtlasApp() {
           </div>
         </div>
 
-        {/* Right spacer to keep map mode switchers visually centered on desktop */}
-        <div className="hidden lg:block lg:w-44 shrink-0" />
+        {/* Right countdown badge (when 3-day free Pro active) or spacer on desktop */}
+        <div className="hidden lg:flex lg:w-52 shrink-0 justify-end">
+          {!isLoggedIn && freeProActive && (
+            <ProCountdownBadge remainingSeconds={remainingSeconds} />
+          )}
+        </div>
       </header>
 
       {/* Main Workspace Row: Left Tool Rail + Full-Bleed Map Canvas */}
@@ -552,6 +566,7 @@ export default function ChronoAtlasApp() {
           lang={lang}
           theme={theme}
           isGuest={isGuest}
+          isLoggedIn={isLoggedIn}
           userRole={user?.role}
           userName={user?.full_name}
           activeLayerCount={
@@ -900,6 +915,7 @@ export default function ChronoAtlasApp() {
         lang={lang}
         theme={theme}
         isGuest={isGuest}
+        isLoggedIn={isLoggedIn}
         userRole={user?.role}
         userName={user?.full_name}
         activeLayerCount={

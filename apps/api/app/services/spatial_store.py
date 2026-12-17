@@ -3,10 +3,13 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
+import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from pyproj import Transformer
 from shapely.geometry import GeometryCollection, MultiPolygon, Polygon, mapping, shape
@@ -79,18 +82,34 @@ class PlatformStore:
 
     def __init__(self) -> None:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
+        self._stale_sweep_lock = threading.Lock()
+        self._last_stale_sweep: dict[str, float] = {}
         self._init_sqlite()
         self._atlas_cache: dict[str, Any] | None = None
         self._terr_by_slug_cache: dict[str, list[dict[str, Any]]] | None = None
         self._epoch_raw_cache: dict[str, dict[str, Any]] = {}
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(SQLITE_PATH))
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(SQLITE_PATH), timeout=20.0)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            conn.execute("PRAGMA busy_timeout = 15000")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA temp_store = MEMORY")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_sqlite(self) -> None:
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA wal_autocheckpoint = 1000")
+            conn.execute("PRAGMA cache_size = -16000")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS users (
@@ -216,6 +235,21 @@ class PlatformStore:
                     conn.execute(
                         f"ALTER TABLE quiz_assignment_attempts ADD COLUMN {col_name} {col_def}"
                     )
+
+            conn.executescript(
+                """
+                CREATE INDEX IF NOT EXISTS idx_attempts_assignment_status
+                    ON quiz_assignment_attempts(assignment_id, status);
+                CREATE INDEX IF NOT EXISTS idx_attempts_assignment_student
+                    ON quiz_assignment_attempts(assignment_id, student_key);
+                CREATE INDEX IF NOT EXISTS idx_assignments_creator
+                    ON quiz_assignments(creator_user_id, created_at);
+                CREATE INDEX IF NOT EXISTS idx_bookmarks_user
+                    ON bookmarks(user_id);
+                CREATE INDEX IF NOT EXISTS idx_notes_user
+                    ON research_notes(user_id);
+                """
+            )
 
             row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
             if row["cnt"] == 0:
@@ -1183,9 +1217,22 @@ class PlatformStore:
         return datetime.now(timezone.utc) > dt
 
     def finalize_stale_attempts(
-        self, assignment_id: str | None = None, inactivity_seconds: int = 900
+        self,
+        assignment_id: str | None = None,
+        inactivity_seconds: int = 900,
+        force: bool = False,
+        min_interval_seconds: float = 30.0,
     ) -> int:
         """Auto-finalize in_progress/paused attempts when closed, expired, or inactive >= 15 min."""
+        if not force:
+            cache_key = assignment_id or "__all__"
+            now_mono = time.monotonic()
+            with self._stale_sweep_lock:
+                last_run = self._last_stale_sweep.get(cache_key, 0.0)
+                if now_mono - last_run < min_interval_seconds:
+                    return 0
+                self._last_stale_sweep[cache_key] = now_mono
+
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.isoformat()
         updates: list[tuple[str, str, str]] = []
@@ -1325,7 +1372,7 @@ class PlatformStore:
             return self._serialize_assignment(row, conn)
 
     def list_quiz_assignments(self, user_id: str, is_admin: bool = False) -> list[dict[str, Any]]:
-        self.finalize_stale_attempts()
+        self.finalize_stale_attempts(force=True)
         with self._connect() as conn:
             if is_admin:
                 rows = conn.execute(
@@ -1350,8 +1397,12 @@ class PlatformStore:
         clean = code.strip().upper()
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id FROM quiz_assignments WHERE UPPER(code) = ?", (clean,)
+                "SELECT id FROM quiz_assignments WHERE code = ?", (clean,)
             ).fetchone()
+            if not row:
+                row = conn.execute(
+                    "SELECT id FROM quiz_assignments WHERE UPPER(code) = ?", (clean,)
+                ).fetchone()
             if not row:
                 return None
             aid = row["id"]
@@ -1372,7 +1423,7 @@ class PlatformStore:
             )
             conn.commit()
         if is_closed:
-            self.finalize_stale_attempts(assignment_id=assignment_id)
+            self.finalize_stale_attempts(assignment_id=assignment_id, force=True)
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM quiz_assignments WHERE id = ?", (assignment_id,)
@@ -1394,7 +1445,7 @@ class PlatformStore:
         completed_only: bool = False,
         include_answers: bool = False,
     ) -> list[dict[str, Any]]:
-        self.finalize_stale_attempts(assignment_id=assignment_id)
+        self.finalize_stale_attempts(assignment_id=assignment_id, force=True)
         with self._connect() as conn:
             sql = (
                 "SELECT id, assignment_id, student_name, student_class, student_key, "
